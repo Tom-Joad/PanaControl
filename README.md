@@ -112,6 +112,10 @@ download folder, **Download all** everything that is not there yet.
 * A file is called `<name>.<size>.part` until it is complete. A download
   that was cancelled or interrupted (the camera out of reach, the container
   restarted) continues from there the next time, it does not start over.
+* A saved file carries the time it was recorded, not the time of the
+  download. The app reads it from the clip itself; where a file names none,
+  it takes the time the camera gives for it, read in the container's time
+  zone (`TZ`).
 * A file that is already in the folder with the same size counts as saved.
   A different file of the same name is kept; the new one gets `-2` in its
   name.
@@ -221,7 +225,7 @@ the recording ended.
 | `-e PGID` | `911` | Group the app runs as (Unraid: `100`), not `0` |
 | `-v /downloads` | -- | Folder for the files downloaded from the cards. Without it the download is switched off |
 | `-e UMASK` | `022` | File mode mask for the downloaded files |
-| `-e TZ` | `Etc/UTC` | Time zone of the log time stamps, e.g. `Europe/Berlin` |
+| `-e TZ` | `Etc/UTC` | Time zone of the log time stamps, e.g. `Europe/Berlin`; also used for a downloaded file's time where the file itself names none |
 | `-e LUMIX_CAMERA_IP` | -- (required) | The camera's address |
 | `-e LUMIX_DEVICE_NAME` | `lumix-remote` | Name shown on the camera's display during registration |
 | `-e LUMIX_STREAM_PORT` | `49199` | UDP port for the live view |
@@ -448,6 +452,20 @@ When the camera starts recording for the second time, stop it on the
 camera; then start a recording on the camera, which the run stops itself.
 `--wait 90` sets how long it waits for each of the two.
 
+### Test of the recording time
+
+```bash
+python3 -m lumixremote.timeprobe --ip 192.0.2.10 --record 5
+```
+
+Looks at every place the camera could name the time a clip was recorded:
+the headers of the file server, the listing, and the times in the file's own
+header. It reads a few hundred kilobytes of the newest clips on each card,
+no whole file. `--record 5` records one clip of five seconds first, as a
+reference for whether those times are UTC or the camera's own clock; without
+it nothing is recorded. Stop PanaControl first. The replies land in
+`out/timeprobe/`.
+
 ## Layout
 
 | File | Content |
@@ -461,6 +479,7 @@ camera; then start a recording on the camera, which the run stops itself.
 | `lumixremote/probe.py` | Measuring run and results |
 | `lumixremote/mediaprobe.py` | Test of listing, download, events and state |
 | `lumixremote/appprobe.py` | Test of live view, recording, settings and events |
+| `lumixremote/timeprobe.py` | Test of where a clip's recording time can be read |
 | `docs/protocol.md` | What was verified on the device |
 | `unraid/README-UNRAID.md` | Running on an Unraid server |
 | `unraid/panacontrol.xml` | Container template for Unraid |

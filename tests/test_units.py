@@ -5,10 +5,13 @@ docs/protocol.md."""
 
 from __future__ import annotations
 
+import datetime
 import json
 import pathlib
 import re
 import socket
+import struct
+import sys
 import threading
 import time
 
@@ -1345,6 +1348,84 @@ def test_the_card_is_listed_and_a_file_downloaded(card, tmp_path):
     assert fake.headers[0]["x-session_id"] == "0123456789abcdef"
 
 
+def _box(kind: bytes, body: bytes) -> bytes:
+    return struct.pack(">I4s", 8 + len(body), kind) + body
+
+
+def _clip_with_time(seconds_since_1904: int, moov_last: bool = False, wide: bool = False) -> bytes:
+    if wide:
+        mvhd = _box(b"mvhd", b"\x01" + bytes(3) + struct.pack(">QQ", seconds_since_1904, 0) + bytes(80))
+    else:
+        mvhd = _box(b"mvhd", bytes(4) + struct.pack(">II", seconds_since_1904, 0) + bytes(88))
+    moov = _box(b"moov", _box(b"free", bytes(12)) + mvhd + _box(b"trak", bytes(40)))
+    # mdat with a 64-bit size, as a clip above 4 GB has it
+    mdat = struct.pack(">I4sQ", 1, b"mdat", 16 + 5000) + bytes(5000)
+    ftyp = _box(b"ftyp", b"qt  " + bytes(8))
+    return ftyp + (mdat + moov if moov_last else moov + mdat)
+
+
+RECORDED = 1795953645                       # some second in 2026
+RECORDED_1904 = RECORDED + mediamod.MP4_EPOCH
+
+
+@pytest.mark.parametrize("moov_last, wide", [(False, False), (True, False), (True, True)])
+def test_the_recording_time_is_read_from_the_clip_itself(tmp_path, moov_last, wide):
+    clip = tmp_path / "clip.mov"
+    clip.write_bytes(_clip_with_time(RECORDED_1904, moov_last, wide))
+    assert mediamod.recorded_in_file(clip) == RECORDED
+
+
+def test_a_file_without_a_recording_time_gives_none(tmp_path):
+    for name, data in [("photo.jpg", b"\xff\xd8\xff\xe1" + bytes(2000)),
+                       ("empty.mov", b""),
+                       ("unset.mov", _clip_with_time(0)),
+                       ("damaged.mov", _clip_with_time(2**64 - 1, wide=True)),
+                       ("cut.mov", _clip_with_time(RECORDED_1904, moov_last=True)[:-30])]:
+        path = tmp_path / name
+        path.write_bytes(data)
+        assert mediamod.recorded_in_file(path) is None, name
+    assert mediamod.recorded_in_file(tmp_path / "missing.mov") is None
+
+
+def test_a_camera_time_is_read_in_the_local_zone():
+    local = datetime.datetime(2026, 11, 29, 13, 0, 45).timestamp()
+    assert mediamod.camera_local_time("2026-11-29T13:00:45") == local
+    # the offset the camera adds in the listing is not one
+    assert mediamod.camera_local_time("2026-11-29T13:00:45+127:127") == local
+    # a real offset is used
+    assert mediamod.camera_local_time("2026-11-29T13:00:45+01:00") == datetime.datetime(
+        2026, 11, 29, 12, 0, 45, tzinfo=datetime.timezone.utc).timestamp()
+    assert mediamod.camera_local_time("") is None
+    assert mediamod.camera_local_time("not a time") is None
+
+
+def test_a_downloaded_clip_carries_its_recording_time(card, tmp_path, monkeypatch):
+    clip = _clip_with_time(RECORDED_1904)
+    monkeypatch.setattr(sys.modules[__name__], "CLIP", clip)
+    monkeypatch.setattr(sys.modules[__name__], "_listing",
+                        lambda size=len(clip), listing=_listing: listing(size))
+    manager = card(FakeCard())
+    _wait(lambda: manager.snapshot()["listed"])
+    manager.enqueue(None)
+    _wait(lambda: _item(manager)["state"] == "done")
+    assert (tmp_path / "P1000001.MOV").stat().st_mtime == RECORDED
+
+
+def test_without_a_time_in_the_file_the_camera_s_header_gives_it(card, tmp_path):
+    class Dated(FakeCard):
+        def __call__(self, request):
+            reply = super().__call__(request)
+            reply.headers["X-REC_DATE_TIME"] = "2026-11-29T13:00:45"
+            return reply
+
+    manager = card(Dated())
+    _wait(lambda: manager.snapshot()["listed"])
+    manager.enqueue(None)
+    _wait(lambda: _item(manager)["state"] == "done")
+    assert (tmp_path / "P1000001.MOV").stat().st_mtime == \
+        datetime.datetime(2026, 11, 29, 13, 0, 45).timestamp()
+
+
 def test_a_broken_download_continues_where_it_stopped(card, tmp_path):
     fake = FakeCard(cut_after=3000)
     manager = card(fake)
@@ -2055,3 +2136,22 @@ def test_a_running_run_reports_counts_instead_of_every_file(card, monkeypatch):
     assert state["files"] == [] and state["remaining"] > 0
     _wait(lambda: manager.sync_state()["status"] == "done")
     assert "counts" not in manager.sync_state()
+
+
+# ----------------------------------------------------------- timeprobe ---
+
+from lumixremote import timeprobe  # noqa: E402
+
+
+def test_the_time_probe_finds_times_and_date_texts_in_a_header():
+    moov = _clip_with_time(RECORDED_1904)[20:]
+    kind, size, hlen = mediamod.box_header(moov)
+    assert kind == b"moov"
+    inner = timeprobe.walk_times(moov[hlen:size], "/moov")
+    assert [b["box"] for b in inner][:2] == ["/moov/free", "/moov/mvhd"]
+    assert inner[1]["created_raw"] == RECORDED_1904
+    assert inner[1]["created"] == timeprobe.header_time(RECORDED_1904)
+    assert timeprobe.date_texts(
+        b"\x002026:11:29 13:00:45\x00x2026-11-29T13:00:45+01:00 2026:11:29 13:00:45") == [
+            "2026:11:29 13:00:45", "2026-11-29T13:00:45+01:00"]
+    assert "BrowseMetadata" in timeprobe.metadata_envelope("0110001")
