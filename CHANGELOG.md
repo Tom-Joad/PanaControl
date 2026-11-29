@@ -5,6 +5,16 @@ All notable changes to this project are listed here. Versions follow
 upgrading (a renamed or removed setting, a changed network or volume setup)
 only comes with a new major version.
 
+## [Unreleased]
+
+### Changed
+- **A saved clip carries the time it was recorded.** Until now a file from
+  the camera had the time of the download as its modification time. The app
+  now reads the start of the recording from the clip itself and sets it on
+  the saved file. A file without such a time gets the one the camera names
+  for it, read in the container's time zone (`TZ`). Files saved before this
+  version keep their time.
+
 ## [3.6.1] - 2026-11-24
 
 ### Security

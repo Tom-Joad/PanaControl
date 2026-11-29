@@ -82,7 +82,7 @@ mode: `chmod 775` it once, or run Unraid's **New Permissions** on the share.
 |---|---|---|
 | `PUID` | `99` | User the app runs as (`nobody`), not `0` |
 | `PGID` | `100` | Group the app runs as (`users`), not `0` |
-| `TZ` | `Etc/UTC` | Time zone of the log time stamps, e.g. `Europe/Berlin` |
+| `TZ` | `Etc/UTC` | Time zone of the log time stamps, e.g. `Europe/Berlin`; also used for a downloaded file's time where the file itself names none |
 | `UMASK` | `002` | File mode mask for the downloaded files |
 | `LUMIX_CAMERA_IP` | -- | The camera's address, required |
 | `LUMIX_DEVICE_NAME` | `lumix-remote` | Name shown on the camera's display during registration |

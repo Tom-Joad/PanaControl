@@ -584,6 +584,51 @@ Unmeasured: photos (JPEG and RAW), MP4 clips, a complete download of a large
 file, whether the session survives it, and what happens when a second file
 is fetched at the same time.
 
+## When a clip was recorded
+
+Measured on 2026-11-29 with `python3 -m lumixremote.timeprobe --record 5`.
+The run recorded one clip of five seconds by command and noted its own
+clock, which is set by NTP; the card held that one MP4 clip. The camera's
+clock ran one hour ahead of UTC, its zone at that time.
+
+The start command was sent at 12:00:43.8 UTC and answered at 12:00:44.5.
+
+| Place | Value | Clock |
+|---|---|---|
+| `mvhd`, `tkhd`, `mdhd` in the file: creation and modification time | 12:00:46 | **UTC** |
+| Header `X-REC_DATE_TIME` on the file's `GET` and `HEAD` | `2026-11-29T13:00:45` | the camera's own, no offset |
+| `dc:date` in the listing | `2026-11-29T13:00:45+127:127` | the camera's own; the offset is not one |
+| Texts in the `PANA` box below `moov/udta` | `2026:11:29 13:00:45`, `+01:00`, and `2026:11:29 12:00:45` | both, the layout was not taken apart |
+| Header `Date` of the file server | year 1970 on `HEAD`, a year far in the future on `GET` | none |
+
+So the file itself names the start of the recording in UTC, two seconds
+after the command went out, and the camera's replies name the same moment by
+its own clock. There is no `Last-Modified`.
+
+`Browse` with `BrowseMetadata` on the item's id returns the same `dc:date`
+as the listing. The MOV clips listed on 2026-11-22 carried no `dc:date`;
+whether a MOV's download carries `X-REC_DATE_TIME` and where its `moov`
+lies is unmeasured.
+
+In the MP4 the boxes were `ftyp` (24 bytes), `moov` (2.2 MB, nearly all of
+it the `PANA` box), `meta`, `free`, `free`, `skip`, `mdat`: the times sit in
+the first kilobyte of the file. `HEAD` on a file address is answered with
+`HTTP 200` and the same headers as `GET`.
+
+The app sets a saved file's time from `mvhd`, read from the file once it is
+complete, wherever its `moov` lies. Where a file has none, it falls back to
+`X-REC_DATE_TIME` and reads it in its own time zone (`TZ`).
+
+**A card slot without files answers the listing with a fault.** `Browse` on
+an empty `sd1` returned `HTTP 500` with UPnP error 701, `No such object`.
+
+**With an SSD attached, `current_sd` is `ssd`.** In that state `Browse`
+returned the same error 701 for `ssd` and for `sd1`, `setsetting` of
+`current_sd` to `sd2` was refused with `err_param`, `video_recstart` with
+`err_critical` and `recmode` with `err_busy`. What the SSD held and whether
+cards were in the slots was not recorded, so this only says the state
+exists; how to list an SSD is unmeasured.
+
 ## Used through the app
 
 The owner ran version 3.4.0 against the DC-GH6 on 2026-11-22 and found every

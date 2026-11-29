@@ -23,6 +23,7 @@ import os
 import pathlib
 import re
 import shutil
+import struct
 import threading
 import time
 import xml.etree.ElementTree as ET
@@ -164,6 +165,90 @@ def safe_name(name: str, fallback: str) -> str:
     return name or fallback
 
 
+# Times in a QuickTime or MP4 header count seconds from 1904-01-01, in UTC.
+MP4_EPOCH = 2082844800
+
+
+def box_header(data: bytes) -> tuple[bytes, int, int] | None:
+    """(type, size, header length) of the box that starts `data`.
+
+    A size of 1 means a 64-bit size follows the type; 0 means the box runs to
+    the end of the file and is returned as 0.
+    """
+    if len(data) < 8:
+        return None
+    size, kind = struct.unpack_from(">I4s", data, 0)
+    if size == 1:
+        if len(data) < 16:
+            return None
+        return kind, struct.unpack_from(">Q", data, 8)[0], 16
+    return kind, size, 8
+
+
+def box_times(body: bytes) -> tuple[int, int] | None:
+    """Creation and modification time from an mvhd, tkhd or mdhd body."""
+    if len(body) >= 20 and body[0] == 1:
+        return struct.unpack_from(">QQ", body, 4)
+    if len(body) >= 12 and body[0] == 0:
+        return struct.unpack_from(">II", body, 4)
+    return None
+
+
+def _find_box(f, start: int, end: int, wanted: bytes) -> tuple[int, int] | None:
+    """Where the body of the first `wanted` box between start and end lies."""
+    at = start
+    for _ in range(256):
+        if at + 8 > end:
+            return None
+        f.seek(at)
+        head = box_header(f.read(16))
+        if head is None:
+            return None
+        kind, size, hlen = head
+        if size == 0:
+            size = end - at
+        if size < hlen or at + size > end:
+            return None
+        if kind == wanted:
+            return at + hlen, at + size
+        at += size
+    return None
+
+
+def recorded_in_file(path: pathlib.Path) -> float | None:
+    """When a clip was recorded, as Unix time, read from its own header.
+
+    The camera writes the start of the recording into `mvhd`, in UTC; the
+    `moov` box lies wherever the camera put it, so the boxes are walked.
+    None for anything that is not such a file or carries no time.
+    """
+    try:
+        with path.open("rb") as f:
+            moov = _find_box(f, 0, os.fstat(f.fileno()).st_size, b"moov")
+            mvhd = moov and _find_box(f, *moov, b"mvhd")
+            if not mvhd:
+                return None
+            f.seek(mvhd[0])
+            times = box_times(f.read(20))
+    except OSError:
+        return None
+    if not times or times[0] <= MP4_EPOCH:
+        return None
+    return float(times[0] - MP4_EPOCH)
+
+
+def camera_local_time(text: str) -> float | None:
+    """Unix time for a time the camera names by its own clock.
+
+    The camera gives no usable offset (`+127:127` was seen in the listing), so
+    the text is read in the time zone this program runs in.
+    """
+    try:
+        return datetime.datetime.fromisoformat(text.strip()[:19]).timestamp()
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
 def folder_problem(path: pathlib.Path | None,
                    mountinfo: pathlib.Path = pathlib.Path("/proc/self/mountinfo")) -> str:
     """Why nothing can be saved to this folder; empty when it is fine."""
@@ -265,6 +350,8 @@ class MediaFile:
     name: str
     size: int
     kind: str
+    # Recording time by the camera's clock, from the listing or the download.
+    recorded: str = ""
 
 
 @dataclass
@@ -317,7 +404,8 @@ def item_from_entry(entry: Entry) -> MediaItem | None:
         except ValueError:
             size = 0
         files.append(MediaFile(url=res.url, name=safe_name(res.filename, safe_name(fallback, entry.id)),
-                               size=size, kind=res.kind or res.mime))
+                               size=size, kind=res.kind or res.mime,
+                               recorded=entry.date))
         duration = duration or res.duration
     if not files:
         return None
@@ -1002,7 +1090,26 @@ class MediaManager:
             self._wait_for_camera()
 
         os.replace(part, target)
+        self._set_recorded_time(target, file)
         self._progress(item, base + (file.size or target.stat().st_size))
+
+    @staticmethod
+    def _set_recorded_time(target: pathlib.Path, file: MediaFile) -> None:
+        """Give the saved file the time it was recorded instead of the time of
+        the download. A file without a readable time keeps the latter."""
+        when = recorded_in_file(target)
+        source = "header"
+        if when is None and file.recorded:
+            when, source = camera_local_time(file.recorded), "camera"
+        if when is None:
+            log.info("media_time_unknown", extra={"file": file.name})
+            return
+        try:
+            os.utime(target, (when, when))
+        except OSError as exc:
+            log.warning("media_time_not_set", extra={"file": file.name, "error": str(exc)})
+            return
+        log.debug("media_time_set", extra={"file": file.name, "source": source})
 
     def _fetch(self, item: MediaItem, file: MediaFile, part: pathlib.Path,
                offset: int, base: int) -> int:
@@ -1017,6 +1124,7 @@ class MediaManager:
                 # the listing was wrong. Start over; the reply then says it.
                 part.unlink(missing_ok=True)
                 return 0
+            file.recorded = r.headers.get("X-REC_DATE_TIME", "") or file.recorded
             actual = self._size_from(r)
             if actual and actual != file.size:
                 # The reply knows the size better than the listing, where

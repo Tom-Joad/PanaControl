@@ -38,7 +38,7 @@ import httpx
 
 from .camera import DESCRIPTOR_PORT, LumixError
 from .media import (CDS_PATH, DLNA_AGENT, DOWNLOAD_AGENT, SOAP_ACTION, Entry,
-                    Resource, browse_envelope)
+                    Resource, box_header, box_times, browse_envelope)
 from .mediaprobe import Probe
 
 UTC = datetime.timezone.utc
@@ -57,22 +57,6 @@ THUMB_LIMIT = 1024 * 1024
 
 # ------------------------------------------------------------- parsing ---
 
-def box_header(data: bytes) -> tuple[bytes, int, int] | None:
-    """(type, size, header length) of the box that starts `data`.
-
-    A size of 1 means a 64-bit size follows the type; 0 means the box runs to
-    the end of the file and is returned as 0.
-    """
-    if len(data) < 8:
-        return None
-    size, kind = struct.unpack_from(">I4s", data, 0)
-    if size == 1:
-        if len(data) < 16:
-            return None
-        return kind, struct.unpack_from(">Q", data, 8)[0], 16
-    return kind, size, 8
-
-
 def header_time(seconds: int) -> str:
     """A header's seconds since 1904, written as if they were UTC."""
     try:
@@ -80,19 +64,6 @@ def header_time(seconds: int) -> str:
             "%Y-%m-%dT%H:%M:%S")
     except OverflowError:
         return f"out of range ({seconds})"
-
-
-def box_times(body: bytes) -> tuple[int, int] | None:
-    """Creation and modification time from an mvhd, tkhd or mdhd body."""
-    if len(body) < 4:
-        return None
-    if body[0] == 1:
-        if len(body) < 20:
-            return None
-        return struct.unpack_from(">QQ", body, 4)
-    if len(body) < 12:
-        return None
-    return struct.unpack_from(">II", body, 4)
 
 
 def walk_times(data: bytes, path: str = "") -> list[dict]:
