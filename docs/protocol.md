@@ -622,12 +622,16 @@ complete, wherever its `moov` lies. Where a file has none, it falls back to
 **A card slot without files answers the listing with a fault.** `Browse` on
 an empty `sd1` returned `HTTP 500` with UPnP error 701, `No such object`.
 
-**With an SSD attached, `current_sd` is `ssd`.** In that state `Browse`
-returned the same error 701 for `ssd` and for `sd1`, `setsetting` of
-`current_sd` to `sd2` was refused with `err_param`, `video_recstart` with
-`err_critical` and `recmode` with `err_busy`. What the SSD held and whether
-cards were in the slots was not recorded, so this only says the state
-exists; how to list an SSD is unmeasured.
+**An attached SSD takes the place of the cards and is listed like one.**
+The camera uses either its cards or the SSD. With the SSD in use the state
+says `usb_ssd` = `on`, `current_sd` = `ssd`, `sd_memory` = `set` and
+`sd2_memory` = `unset`, while `getsetting&type=current_sd` answers `sd1`.
+`setsetting` of `current_sd` to `sd1` is accepted, to `sd2` and to `ssd`
+refused with `err_param`. A clip of five seconds recorded by command onto
+the SSD then came in the ordinary listing on `ObjectID` `0`, with the same
+`dc:date`, the same headers on its `GET` and the same times in its `mvhd`
+as a clip on a card. With the SSD empty the listing returned error 701 like
+an empty card slot. A whole download from the SSD is unmeasured.
 
 ## Used through the app
 

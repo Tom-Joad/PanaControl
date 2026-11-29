@@ -851,7 +851,10 @@ class Controller:
             raise LumixError("A recording is running: stop it before opening the cards")
         self._media = True
         with self._lock:
-            self._media_slot = self._state.raw.get("current_sd", "")
+            slot = self._state.raw.get("current_sd", "")
+            # An SSD in use is listed as the first slot and can't be selected
+            # by its own name (protocol.md): nothing to put back for it.
+            self._media_slot = "" if slot == "ssd" else slot
         self._last_playmode = 0.0
         self._last_poll = 0.0
         log.info("media_opened")
