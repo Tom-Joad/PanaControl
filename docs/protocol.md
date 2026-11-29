@@ -631,7 +631,8 @@ refused with `err_param`. A clip of five seconds recorded by command onto
 the SSD then came in the ordinary listing on `ObjectID` `0`, with the same
 `dc:date`, the same headers on its `GET` and the same times in its `mvhd`
 as a clip on a card. With the SSD empty the listing returned error 701 like
-an empty card slot. A whole download from the SSD is unmeasured.
+an empty card slot. The owner then saved that clip through the app: the
+download ran through and the file carried the recording time.
 
 ## Used through the app
 

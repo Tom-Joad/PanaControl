@@ -5,7 +5,7 @@ All notable changes to this project are listed here. Versions follow
 upgrading (a renamed or removed setting, a changed network or volume setup)
 only comes with a new major version.
 
-## [Unreleased]
+## [3.7.0] - Unreleased
 
 ### Changed
 - **A saved clip carries the time it was recorded.** Until now a file from
