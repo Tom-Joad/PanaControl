@@ -169,6 +169,10 @@ class TimeProbe(Probe):
 
     def step_record(self) -> None:
         print(f"\n[2] Recording a clip of {self.record:.0f} s as a reference")
+        # A fresh registration leaves the camera in playback; recording needs
+        # record mode (protocol.md).
+        if not self.step_back_to_rec():
+            raise LumixError("the camera did not reach record mode")
         before = self.now()
         self.cam.rec_start()
         after = self.now()
