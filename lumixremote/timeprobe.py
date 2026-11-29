@@ -38,7 +38,7 @@ import httpx
 
 from .camera import DESCRIPTOR_PORT, LumixError
 from .media import (CDS_PATH, DLNA_AGENT, DOWNLOAD_AGENT, SOAP_ACTION, Entry,
-                    Resource, box_header, box_times, browse_envelope)
+                    Resource, box_header, box_times, browse_envelope, safe_name)
 from .mediaprobe import Probe
 
 UTC = datetime.timezone.utc
@@ -124,12 +124,13 @@ class TimeProbe(Probe):
 
     def ranged(self, url: str, start: int, length: int) -> tuple[int, dict, bytes]:
         """`length` bytes from `start`. Reads no further even when the camera
-        ignores Range and sends the whole file."""
+        ignores Range and sends the whole file; what it sends then starts at
+        the file's beginning, so for any other `start` nothing is returned."""
         headers = {"User-Agent": DOWNLOAD_AGENT, **self.cam._headers(),
                    "Range": f"bytes={start}-{start + length - 1}"}
         data = bytearray()
         with self.http.stream("GET", url, headers=headers) as r:
-            if r.status_code in (200, 206):
+            if r.status_code == 206 or (r.status_code == 200 and start == 0):
                 for chunk in r.iter_bytes():
                     data.extend(chunk)
                     if len(data) >= length:
@@ -148,20 +149,27 @@ class TimeProbe(Probe):
         self.cam.rec_start()
         after = self.now()
         print(f"      start sent {before}, answered {after}")
-        time.sleep(self.record)
-        stop_before = self.now()
-        self.cam.rec_stop()
-        stop_after = self.now()
+        try:
+            time.sleep(self.record)
+        finally:
+            # Whatever ends the wait: the camera must not go on recording
+            # once the session is given back.
+            stop_before = self.now()
+            self.cam.rec_stop()
+            stop_after = self.now()
         print(f"      stop  sent {stop_before}, answered {stop_after}")
         self.report["reference"] = {
             "start_sent": before, "start_answered": after,
             "stop_sent": stop_before, "stop_answered": stop_after,
             "local_offset": datetime.datetime.now().astimezone().strftime("%z"),
         }
-        for _ in range(20):
+        for _ in range(30):
             time.sleep(1)
             if not self.cam.get_state().recording:
                 break
+        else:
+            # Nothing may change the mode while a recording runs.
+            raise LumixError("the camera still reports a recording; stop it on the camera")
         time.sleep(3)   # the camera closes the file after the state says "off"
 
     def step_playback(self) -> None:
@@ -220,7 +228,7 @@ class TimeProbe(Probe):
                 reply = self.raw(mode="setsetting", type="current_sd", value=current)
                 print(f"\n      current_sd={current} (back) -> {' '.join(reply.split())[:80]}")
 
-    def item_metadata(self, entry: Entry, found: dict) -> None:
+    def item_metadata(self, slot: str, entry: Entry, found: dict) -> None:
         url = f"http://{self.ip}:{DESCRIPTOR_PORT}{CDS_PATH}"
         asked = self.now()
         try:
@@ -231,7 +239,7 @@ class TimeProbe(Probe):
             found["metadata"] = f"failed: {exc}"
             print(f"          BrowseMetadata failed: {exc}")
             return
-        self.save(f"metadata_{entry.id}.xml", r.text)
+        self.save(f"{slot}_metadata_{safe_name(entry.id, 'item')}.xml", r.text)
         dates = date_texts(r.content)
         found["metadata"] = {"status": r.status_code, "dates": dates,
                              "asked": asked, "headers": dict(r.headers)}
@@ -251,10 +259,10 @@ class TimeProbe(Probe):
                        "size": original.size if original else "",
                        "duration": original.duration if original else ""}
         self.report["files"].append(found)
-        self.item_metadata(entry, found)
+        self.item_metadata(slot or "card", entry, found)
         if original:
             try:
-                self.file_header(name, original, found)
+                self.file_header(f"{slot or 'card'}_{safe_name(name, entry.id)}", original, found)
             except httpx.HTTPError as exc:
                 found["error"] = str(exc)
                 print(f"          failed: {exc}")
@@ -310,7 +318,11 @@ class TimeProbe(Probe):
             boxes.append({"type": kind.decode("latin-1"), "at": at, "size": size})
             if kind == b"moov":
                 moov = (at, size)
-            if size < 8:      # 0 = to the end of the file, anything else is broken
+            if size == 0 and total:     # the box runs to the end of the file
+                size = boxes[-1]["size"] = total - at
+                if kind == b"moov":
+                    moov = (at, size)
+            if size < 8:
                 break
             at += size
         found["boxes"] = boxes
@@ -398,7 +410,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ip", required=True, help="the camera's address")
     parser.add_argument("--name", default="lumix-remote",
                         help="connection name as shown on the camera")
-    parser.add_argument("--files", type=int, default=4,
+    parser.add_argument("--files", type=int, default=4, choices=range(1, 51),
+                        metavar="1-50",
                         help="newest files to look at per card slot")
     parser.add_argument("--record", type=float, default=0.0, metavar="SECONDS",
                         help="record one clip of this length first, as a reference "

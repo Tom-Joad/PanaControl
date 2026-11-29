@@ -1379,6 +1379,7 @@ def test_a_file_without_a_recording_time_gives_none(tmp_path):
     for name, data in [("photo.jpg", b"\xff\xd8\xff\xe1" + bytes(2000)),
                        ("empty.mov", b""),
                        ("unset.mov", _clip_with_time(0)),
+                       ("damaged.mov", _clip_with_time(2**64 - 1, wide=True)),
                        ("cut.mov", _clip_with_time(RECORDED_1904, moov_last=True)[:-30])]:
         path = tmp_path / name
         path.write_bytes(data)
@@ -1391,6 +1392,9 @@ def test_a_camera_time_is_read_in_the_local_zone():
     assert mediamod.camera_local_time("2026-11-29T13:00:45") == local
     # the offset the camera adds in the listing is not one
     assert mediamod.camera_local_time("2026-11-29T13:00:45+127:127") == local
+    # a real offset is used
+    assert mediamod.camera_local_time("2026-11-29T13:00:45+01:00") == datetime.datetime(
+        2026, 11, 29, 12, 0, 45, tzinfo=datetime.timezone.utc).timestamp()
     assert mediamod.camera_local_time("") is None
     assert mediamod.camera_local_time("not a time") is None
 

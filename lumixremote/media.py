@@ -167,6 +167,10 @@ def safe_name(name: str, fallback: str) -> str:
 
 # Times in a QuickTime or MP4 header count seconds from 1904-01-01, in UTC.
 MP4_EPOCH = 2082844800
+# Anything later is a damaged header, not a recording time (2100-01-01).
+LATEST_TIME = 4102444800
+# No time zone is further from UTC than this.
+WIDEST_OFFSET = datetime.timedelta(hours=14)
 
 
 def box_header(data: bytes) -> tuple[bytes, int, int] | None:
@@ -232,7 +236,7 @@ def recorded_in_file(path: pathlib.Path) -> float | None:
             times = box_times(f.read(20))
     except OSError:
         return None
-    if not times or times[0] <= MP4_EPOCH:
+    if not times or not MP4_EPOCH < times[0] < MP4_EPOCH + LATEST_TIME:
         return None
     return float(times[0] - MP4_EPOCH)
 
@@ -240,13 +244,20 @@ def recorded_in_file(path: pathlib.Path) -> float | None:
 def camera_local_time(text: str) -> float | None:
     """Unix time for a time the camera names by its own clock.
 
-    The camera gives no usable offset (`+127:127` was seen in the listing), so
-    the text is read in the time zone this program runs in.
+    The DC-GH6 gives no usable offset (`+127:127` was seen in the listing), so
+    the text is read in the time zone this program runs in, unless it carries
+    an offset that can be one.
     """
-    try:
-        return datetime.datetime.fromisoformat(text.strip()[:19]).timestamp()
-    except (ValueError, OverflowError, OSError):
-        return None
+    text = text.strip()
+    for candidate in (text, text[:19]):
+        try:
+            when = datetime.datetime.fromisoformat(candidate)
+            offset = when.utcoffset()
+            if offset is None or abs(offset) <= WIDEST_OFFSET:
+                return when.timestamp()
+        except (ValueError, OverflowError, OSError):
+            continue
+    return None
 
 
 def folder_problem(path: pathlib.Path | None,
@@ -1089,15 +1100,17 @@ class MediaManager:
                 break
             self._wait_for_camera()
 
+        # Before the rename, which keeps the time: a file under its final
+        # name counts as saved and is not touched again.
+        self._set_recorded_time(part, file)
         os.replace(part, target)
-        self._set_recorded_time(target, file)
         self._progress(item, base + (file.size or target.stat().st_size))
 
     @staticmethod
-    def _set_recorded_time(target: pathlib.Path, file: MediaFile) -> None:
+    def _set_recorded_time(path: pathlib.Path, file: MediaFile) -> None:
         """Give the saved file the time it was recorded instead of the time of
         the download. A file without a readable time keeps the latter."""
-        when = recorded_in_file(target)
+        when = recorded_in_file(path)
         source = "header"
         if when is None and file.recorded:
             when, source = camera_local_time(file.recorded), "camera"
@@ -1105,8 +1118,8 @@ class MediaManager:
             log.info("media_time_unknown", extra={"file": file.name})
             return
         try:
-            os.utime(target, (when, when))
-        except OSError as exc:
+            os.utime(path, (when, when))
+        except (OSError, OverflowError, ValueError) as exc:
             log.warning("media_time_not_set", extra={"file": file.name, "error": str(exc)})
             return
         log.debug("media_time_set", extra={"file": file.name, "source": source})
