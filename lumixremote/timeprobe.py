@@ -201,7 +201,11 @@ class TimeProbe(Probe):
         print("\n[4] Both card slots")
         current = self.cam.get_state().raw.get("current_sd", "")
         print(f"      current_sd = {current or '(not named)'}")
-        slots = list(dict.fromkeys([current, "sd1", "sd2"])) if current else [""]
+        # The camera uses either its cards or an attached SSD, never both.
+        if current == "ssd":
+            slots = ["ssd"]
+        else:
+            slots = list(dict.fromkeys([current, "sd1", "sd2"])) if current else [""]
         try:
             for slot in slots:
                 if slot and slot != current:
