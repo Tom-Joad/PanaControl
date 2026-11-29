@@ -37,13 +37,12 @@ import time
 import httpx
 
 from .camera import DESCRIPTOR_PORT, LumixError
-from .media import (CDS_PATH, DLNA_AGENT, DOWNLOAD_AGENT, SOAP_ACTION, Entry,
-                    Resource, box_header, box_times, browse_envelope, safe_name)
+from .media import (CDS_PATH, DLNA_AGENT, DOWNLOAD_AGENT, MP4_EPOCH, SOAP_ACTION,
+                    Entry, Resource, box_header, box_times, browse_envelope,
+                    safe_name)
 from .mediaprobe import Probe
 
 UTC = datetime.timezone.utc
-# Times in a QuickTime or MP4 header count seconds from this day.
-EPOCH_1904 = datetime.datetime(1904, 1, 1, tzinfo=UTC)
 # Boxes that hold other boxes and are worth walking for times.
 CONTAINERS = {b"moov", b"trak", b"mdia", b"udta", b"minf"}
 TIMED = {b"mvhd", b"tkhd", b"mdhd"}
@@ -60,9 +59,9 @@ THUMB_LIMIT = 1024 * 1024
 def header_time(seconds: int) -> str:
     """A header's seconds since 1904, written as if they were UTC."""
     try:
-        return (EPOCH_1904 + datetime.timedelta(seconds=seconds)).strftime(
+        return datetime.datetime.fromtimestamp(seconds - MP4_EPOCH, UTC).strftime(
             "%Y-%m-%dT%H:%M:%S")
-    except OverflowError:
+    except (OverflowError, OSError, ValueError):
         return f"out of range ({seconds})"
 
 
@@ -115,7 +114,6 @@ class TimeProbe(Probe):
         super().__init__(ip, name, port, outdir, list_max=500, download_mb=0)
         self.files = files
         self.record = record
-        self.event_sub_url = None
         self.report["files"] = []
 
     @staticmethod
@@ -178,14 +176,11 @@ class TimeProbe(Probe):
         print(f"      playmode -> {' '.join(reply.split())[:120]}")
         self.watch_mode(10, until="play", hold=1.0)
 
-    def wait_for_index(self) -> str:
-        info = ""
+    def wait_for_index(self) -> None:
         for _ in range(20):
-            info = self.raw(mode="get_content_info")
-            if "<total_content_number>-1<" not in info:
+            if self.cam.content_count() >= 0:
                 break
             time.sleep(1)
-        return info
 
     def list_slot(self) -> list[Entry]:
         got: list[Entry] = []
@@ -206,7 +201,7 @@ class TimeProbe(Probe):
         print("\n[4] Both card slots")
         current = self.cam.get_state().raw.get("current_sd", "")
         print(f"      current_sd = {current or '(not named)'}")
-        slots = list(dict.fromkeys([current or "sd1", "sd1", "sd2"])) if current else [""]
+        slots = list(dict.fromkeys([current, "sd1", "sd2"])) if current else [""]
         try:
             for slot in slots:
                 if slot and slot != current:
@@ -338,7 +333,7 @@ class TimeProbe(Probe):
         else:
             _, _, data = self.ranged(res.url, at, min(size, MOOV_LIMIT))
         self.save(f"{name}.moov.bin", data)
-        hlen = 16 if data[:4] == b"\x00\x00\x00\x01" else 8
+        hlen = (box_header(data) or (b"", 0, 8))[2]
         inner = walk_times(data[hlen:], "/moov")
         found["moov"] = {"at": at, "size": size, "read": len(data), "inner": inner,
                          "dates": date_texts(data)}
@@ -364,8 +359,7 @@ class TimeProbe(Probe):
             for box in found.get("moov", {}).get("inner", []):
                 if box["box"] != "/moov/mvhd":
                     continue
-                created = EPOCH_1904 + datetime.timedelta(seconds=box["created_raw"])
-                delta = (created - start).total_seconds()
+                delta = box["created_raw"] - MP4_EPOCH - start.timestamp()
                 if best is None or abs(delta) < abs(best[1]):
                     best = (found["name"], delta, box["created"])
         if best is None:

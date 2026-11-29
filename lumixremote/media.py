@@ -227,7 +227,9 @@ def recorded_in_file(path: pathlib.Path) -> float | None:
     None for anything that is not such a file or carries no time.
     """
     try:
-        with path.open("rb") as f:
+        # Unbuffered: a few reads of 16 bytes, each after a seek. A buffer
+        # would be filled anew every time, with a megabyte on a network share.
+        with path.open("rb", buffering=0) as f:
             moov = _find_box(f, 0, os.fstat(f.fileno()).st_size, b"moov")
             mvhd = moov and _find_box(f, *moov, b"mvhd")
             if not mvhd:
