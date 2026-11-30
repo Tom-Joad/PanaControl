@@ -5,6 +5,12 @@ All notable changes to this project are listed here. Versions follow
 upgrading (a renamed or removed setting, a changed network or volume setup)
 only comes with a new major version.
 
+## [Unreleased]
+
+### Changed
+- Updated dependencies:
+  - uvicorn from 0.54.0 to 0.55.0
+
 ## [3.7.0] - 2026-11-29
 
 ### Changed
