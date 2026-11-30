@@ -1,7 +1,7 @@
 # Direct dependencies first, then everything they pull in, pinned too so every
 # build installs the same versions (read from a built image with
 # importlib.metadata).
-httpx==0.28.1
+httpx==0.29.0
 fastapi==0.165.0
 uvicorn==0.54.0
 
