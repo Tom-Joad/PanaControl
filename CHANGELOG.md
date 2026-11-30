@@ -11,7 +11,6 @@ only comes with a new major version.
 - Updated dependencies:
   - httpx from 0.28.1 to 0.29.0
   - linuxserver/baseimage-alpine from `9c6e385` to `9422d2b`
-- Updated dependencies:
   - uvicorn from 0.54.0 to 0.55.0
 
 ## [3.7.0] - 2026-11-29
