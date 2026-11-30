@@ -5,9 +5,12 @@ All notable changes to this project are listed here. Versions follow
 upgrading (a renamed or removed setting, a changed network or volume setup)
 only comes with a new major version.
 
-## [Unreleased]
+## [3.7.1] - 2026-11-30
 
 ### Changed
+- Updated dependencies:
+  - httpx from 0.28.1 to 0.29.0
+  - linuxserver/baseimage-alpine from `9c6e385` to `9422d2b`
 - Updated dependencies:
   - uvicorn from 0.54.0 to 0.55.0
 
@@ -425,6 +428,7 @@ guide, `docs/unraid.md`).
 Unversioned development: protocol layer, live view, autofocus, recording,
 ISO, the container and the Unraid template.
 
+[3.7.1]: https://github.com/Tom-Joad/PanaControl/compare/v3.7.0...v3.7.1
 [3.7.0]: https://github.com/Tom-Joad/PanaControl/compare/v3.6.1...v3.7.0
 [3.6.1]: https://github.com/Tom-Joad/PanaControl/compare/v3.6.0...v3.6.1
 [3.6.0]: https://github.com/Tom-Joad/PanaControl/compare/v3.5.0...v3.6.0
