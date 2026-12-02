@@ -5,6 +5,12 @@ All notable changes to this project are listed here. Versions follow
 upgrading (a renamed or removed setting, a changed network or volume setup)
 only comes with a new major version.
 
+## [Unreleased]
+
+### Changed
+- Updated dependencies:
+  - opentelemetry-api from 1.45.2 to 1.45.3
+
 ## [3.7.2] - 2026-12-01
 
 ### Security
