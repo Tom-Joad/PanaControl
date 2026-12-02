@@ -1,8 +1,9 @@
 # PanaControl
 
 Remote control and live view for LUMIX cameras over the cam.cgi protocol:
-live view in the browser, autofocus, start and stop video recording, ISO,
-the current aperture as a reading, and downloading what is on the cards. Developed against a DC-GH6 (firmware
+live view in the browser, autofocus and touch AF, start and stop video recording, ISO,
+shutter angle, exposure compensation, white balance, the current aperture as a reading,
+and downloading what is on the cards. Developed against a DC-GH6 (firmware
 3.01) and kept platform-neutral. The container is built on linuxserver.io's
 Alpine image with its conventions (`PUID`, `PGID`, `UMASK`, `TZ`).
 

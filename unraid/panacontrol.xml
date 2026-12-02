@@ -13,7 +13,9 @@
   <TemplateURL>https://raw.githubusercontent.com/Tom-Joad/PanaControl/main/unraid/panacontrol.xml</TemplateURL>
   <Overview>
     Remote control for LUMIX cameras over the cam.cgi protocol: live view in the browser,
-    autofocus, start and stop video recording, ISO, and the current aperture as a reading.
+    autofocus and touch AF, start and stop video recording, ISO, shutter angle, exposure
+    compensation, white balance, the current aperture as a reading, and downloading the
+    clips and photos from the cards to the Downloads folder.
     Developed against a DC-GH6 with firmware 3.01.
 
     Give the container its own address on the LAN (network br0, fixed IP). The camera sends
@@ -32,7 +34,7 @@
     Stopping: --stop-timeout 30 gives the app time to release the camera's remote session.
     A hard kill locks the camera out until it is switched off and on again.
 
-    Based on linuxserver.io's Alpine image. The app writes no files and runs as PUID:PGID,
+    Based on linuxserver.io's Alpine image. Downloads (and panacontrol-saved.json, the list of what was fetched) are written to the Downloads folder; the app runs as PUID:PGID,
     never as root. Upgrading from 1.x: remove --read-only, --cap-drop ALL and the --cap-add
     options from Extra Parameters, or the container won't start.
   </Overview>
