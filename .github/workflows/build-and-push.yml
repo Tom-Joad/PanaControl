@@ -19,6 +19,8 @@ env:
   # Spelled out rather than derived from the repository name: GHCR requires
   # lower case.
   IMAGE: ghcr.io/tom-joad/panacontrol
+  # No update pings from pip (no telemetry from CI).
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
 
 # Actions are pinned to commit SHAs, not tags: a tag can be moved. The
 # comment after each names the release.
@@ -138,6 +140,10 @@ jobs:
 
       - name: Scan the built image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          # Otherwise every scan asks check.trivy.dev, with an identifier.
+          TRIVY_DISABLE_TELEMETRY: "true"
+          TRIVY_SKIP_VERSION_CHECK: "true"
         with:
           image-ref: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
           format: table
