@@ -19,3 +19,4 @@ LICENSE
 run.bat
 Dockerfile
 docker-compose.yml
+downloads/
