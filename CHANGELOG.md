@@ -5,7 +5,7 @@ All notable changes to this project are listed here. Versions follow
 upgrading (a renamed or removed setting, a changed network or volume setup)
 only comes with a new major version.
 
-## [Unreleased]
+## [3.7.3] - 2026-12-03
 
 ### Changed
 - Updated dependencies:
@@ -442,6 +442,7 @@ guide, `docs/unraid.md`).
 Unversioned development: protocol layer, live view, autofocus, recording,
 ISO, the container and the Unraid template.
 
+[3.7.3]: https://github.com/Tom-Joad/PanaControl/compare/v3.7.2...v3.7.3
 [3.7.2]: https://github.com/Tom-Joad/PanaControl/compare/v3.7.1...v3.7.2
 [3.7.1]: https://github.com/Tom-Joad/PanaControl/compare/v3.7.0...v3.7.1
 [3.7.0]: https://github.com/Tom-Joad/PanaControl/compare/v3.6.1...v3.7.0
