@@ -12,7 +12,6 @@ only comes with a new major version.
   no longer moves it.
 - The interface's design tokens follow the current design system (no visible
   change).
-- The README lists `LUMIX_CONFIG`, the path of a `config.toml` to read.
 
 ## [3.7.3] - 2026-12-03
 
