@@ -33,6 +33,8 @@ ENV S6_BEHAVIOUR_IF_STAGE2_FAILS=2 \
 # libraries it bundles would show up in every vulnerability scan.
 # apk upgrade picks up security fixes newer than the pinned base image.
 # The app needs no cron, so the base image's cron service is dropped.
+# The ARG reaches the RUN steps of the build only: no update ping from pip.
+ARG PIP_DISABLE_PIP_VERSION_CHECK=1
 COPY requirements.txt /app/
 RUN apk upgrade --no-cache \
  && apk add --no-cache python3 \

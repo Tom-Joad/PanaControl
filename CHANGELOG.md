@@ -8,6 +8,8 @@ only comes with a new major version.
 ## [Unreleased]
 
 ### Changed
+- The container image no longer lets pip check for a newer pip version during
+  the build (no update ping).
 - `latest` is published only with a release: a manual image build on `main`
   no longer moves it.
 - The interface's design tokens follow the current design system (no visible
