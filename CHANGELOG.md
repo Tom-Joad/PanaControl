@@ -5,6 +5,15 @@ All notable changes to this project are listed here. Versions follow
 upgrading (a renamed or removed setting, a changed network or volume setup)
 only comes with a new major version.
 
+## [Unreleased]
+
+### Changed
+- `latest` is published only with a release: a manual image build on `main`
+  no longer moves it.
+- The interface's design tokens follow the current design system (no visible
+  change).
+- The README lists `LUMIX_CONFIG`, the path of a `config.toml` to read.
+
 ## [3.7.3] - 2026-12-03
 
 ### Changed
@@ -442,6 +451,7 @@ guide, `docs/unraid.md`).
 Unversioned development: protocol layer, live view, autofocus, recording,
 ISO, the container and the Unraid template.
 
+[Unreleased]: https://github.com/Tom-Joad/PanaControl/compare/v3.7.3...HEAD
 [3.7.3]: https://github.com/Tom-Joad/PanaControl/compare/v3.7.2...v3.7.3
 [3.7.2]: https://github.com/Tom-Joad/PanaControl/compare/v3.7.1...v3.7.2
 [3.7.1]: https://github.com/Tom-Joad/PanaControl/compare/v3.7.0...v3.7.1

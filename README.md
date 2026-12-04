@@ -236,6 +236,7 @@ the recording ended.
 | `-e LUMIX_WEB_PORT` | `8080` | Port of the interface |
 | `-e LUMIX_LOG_LEVEL` | `INFO` | `DEBUG` for troubleshooting |
 | `-e LUMIX_ALLOWED_HOSTS` | -- | Further host names for the interface, comma-separated (e.g. behind a reverse proxy); see [Security](#security) |
+| `-e LUMIX_CONFIG` | `config.toml` in `/app` | Path of a `config.toml` to read, for a file mounted into the container; the variables above take precedence over it |
 | `--stop-timeout 30` | -- | Time for the ordered shutdown, see above |
 
 In the container the configuration comes from environment variables, so no
