@@ -96,6 +96,8 @@ jobs:
       contents: read
       packages: write
       id-token: write # keyless signature through the run's OIDC token
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -119,10 +121,11 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=sha
-            type=raw,value=latest,enable={{is_default_branch}}
             # A manual run from a branch other than main publishes a test
             # image as "dev"; latest and the version tags stay untouched.
             type=raw,value=dev,enable=${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
+          # `latest` comes with the semver tags of a release tag only (the
+          # default `latest=auto`): a manual run on main publishes `sha-...`.
 
       - name: Build and push
         id: build
@@ -138,19 +141,6 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
-      - name: Scan the built image
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        env:
-          # Otherwise every scan asks check.trivy.dev, with an identifier.
-          TRIVY_DISABLE_TELEMETRY: "true"
-          TRIVY_SKIP_VERSION_CHECK: "true"
-        with:
-          image-ref: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
-          format: table
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: "0" # report only: a new CVE in the base image must not hold up a fix
-
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
@@ -160,3 +150,26 @@ jobs:
           IMAGE: ${{ env.IMAGE }}
           DIGEST: ${{ steps.build.outputs.digest }}
         run: cosign sign --yes "${IMAGE}@${DIGEST}"
+
+  scan:
+    # Read-only: the action's SHA pin doesn't pin the Trivy binary it
+    # downloads (some Trivy releases were compromised in March 2026);
+    # `version` does.
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Scan the published image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          # Otherwise every scan asks check.trivy.dev, with an identifier.
+          TRIVY_DISABLE_TELEMETRY: "true"
+          TRIVY_SKIP_VERSION_CHECK: "true"
+        with:
+          version: v0.76.2
+          image-ref: ${{ env.IMAGE }}@${{ needs.build.outputs.digest }}
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0" # report only: a new CVE in the base image must not hold up a fix
