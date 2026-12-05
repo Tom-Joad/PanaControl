@@ -5,6 +5,13 @@ All notable changes to this project are listed here. Versions follow
 upgrading (a renamed or removed setting, a changed network or volume setup)
 only comes with a new major version.
 
+## [Unreleased]
+
+### Added
+- `mediaprobe --sizes` checks how the camera answers for clips of every size,
+  without downloading them, and `--slot` picks the card. It looks for the size
+  from which a download fails with HTTP 404.
+
 ## [3.7.4] - 2026-12-04
 
 ### Changed
@@ -452,6 +459,7 @@ guide, `docs/unraid.md`).
 Unversioned development: protocol layer, live view, autofocus, recording,
 ISO, the container and the Unraid template.
 
+[Unreleased]: https://github.com/Tom-Joad/PanaControl/compare/v3.7.4...HEAD
 [3.7.4]: https://github.com/Tom-Joad/PanaControl/compare/v3.7.3...v3.7.4
 [3.7.3]: https://github.com/Tom-Joad/PanaControl/compare/v3.7.2...v3.7.3
 [3.7.2]: https://github.com/Tom-Joad/PanaControl/compare/v3.7.1...v3.7.2

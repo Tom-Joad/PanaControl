@@ -2155,3 +2155,36 @@ def test_the_time_probe_finds_times_and_date_texts_in_a_header():
         b"\x002026:11:29 13:00:45\x00x2026-11-29T13:00:45+01:00 2026:11:29 13:00:45") == [
             "2026:11:29 13:00:45", "2026-11-29T13:00:45+01:00"]
     assert "BrowseMetadata" in timeprobe.metadata_envelope("0110001")
+
+
+def test_the_size_check_asks_for_headers_around_4_gib(tmp_path, capsys):
+    """mediaprobe --sizes: per clip only reply headers, with Range at the
+    start, around 4 GiB (for larger clips) and at the end."""
+    from lumixremote import mediaprobe
+    from lumixremote.media import Entry, Resource
+
+    seen = []
+
+    def fake(request):
+        seen.append((request.method, request.url.path, request.headers.get("Range", "")))
+        big = request.url.path == "/DO1.MP4"
+        return httpx.Response(404 if big else 200, headers={"X-FILE_SIZE": "1"})
+
+    probe = mediaprobe.Probe("192.0.2.10", "t", 0, tmp_path, 10, 1, sizes=True)
+    probe.http = httpx.Client(transport=httpx.MockTransport(fake))
+    probe.cam._headers = lambda: {}
+    probe.cam.get_state = lambda: None
+    big = 17_800_000_000
+    entries = [Entry(id=str(i), is_container=False, resources=[Resource(
+        url=f"http://192.0.2.10:50001/DO{i}.MP4", kind="CAM_AVC_MP4_ORG",
+        filename=f"P{i}.MP4", size=str(size))]) for i, size in ((1, big), (2, 900_000_000))]
+    probe.step_sizes(entries)
+
+    small, large = probe.report["sizes"]
+    assert small["listed_size"] == 900_000_000 and small["get"]["status"] == 200
+    assert "range_above_4gib" not in small
+    assert large["get"]["status"] == 404
+    ranges = {r for m, path, r in seen if path == "/DO1.MP4"}
+    assert {"", "bytes=0-1023", "bytes=0-", f"bytes={(1 << 32) - 1024}-{(1 << 32) - 1}",
+            f"bytes={1 << 32}-{(1 << 32) + 1023}", f"bytes={big - 1024}-{big - 1}"} == ranges
+    assert ("HEAD", "/DO1.MP4", "") in seen
