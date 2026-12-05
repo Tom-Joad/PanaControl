@@ -2172,12 +2172,12 @@ def test_the_size_check_asks_for_headers_around_4_gib(tmp_path, capsys):
 
     probe = mediaprobe.Probe("192.0.2.10", "t", 0, tmp_path, 10, 1, sizes=True)
     probe.http = httpx.Client(transport=httpx.MockTransport(fake))
-    probe.cam._headers = lambda: {}
+    probe.cam.session_headers = lambda: {}
     probe.cam.get_state = lambda: None
     big = 17_800_000_000
     entries = [Entry(id=str(i), is_container=False, resources=[Resource(
         url=f"http://192.0.2.10:50001/DO{i}.MP4", kind="CAM_AVC_MP4_ORG",
-        filename=f"P{i}.MP4", size=str(size))]) for i, size in ((1, big), (2, 900_000_000))]
+        filename=f"P{i}.MP4", size=str(size))], upnp_class="object.item.videoItem") for i, size in ((1, big), (2, 900_000_000))]
     probe.step_sizes(entries)
 
     small, large = probe.report["sizes"]
