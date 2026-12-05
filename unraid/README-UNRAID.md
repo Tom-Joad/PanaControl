@@ -101,8 +101,8 @@ fragments, at 30 frames per second more than 500 packets. If a single
 fragment is lost, the receiver drops the whole frame.
 
 In bridge mode with port mapping, this stream runs through Docker's address
-translation, which has to reassemble every fragmented datagram first. That is
-exactly where it gets lost under constant load. The symptom is stream gaps
+translation, which has to reassemble every fragmented datagram first and
+loses frames there under constant load. The symptom is stream gaps
 of ten to forty seconds while the control over HTTP carries on as normal.
 Without NAT, the same stream ran for seven minutes without a single gap.
 

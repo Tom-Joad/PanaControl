@@ -30,13 +30,13 @@ native library `libdlnaCore.so`.)
 
 What this could give PanaControl:
 
-* **Why a recording ended**: stopped on the camera (`err_UsrStp`), card full,
+* Why a recording ended: stopped on the camera (`err_UsrStp`), card full,
   card too slow (`err_SpdInsuf`), temperature (`err_Tempa`), write error.
   Today only "`rec` is no longer `on`" is known, up to a poll interval late.
-* **The mode change without polling**: `mod_Play` and `mod_Rec` could replace
+* The mode change without polling: `mod_Play` and `mod_Rec` could replace
   the half-second `cammode` polls after the registration.
-* **Lens changes** (`lens_Atta`, `lens_Deta`), so the aperture limits are
-  re-read at the right moment, and the **fan alert**.
+* Lens changes (`lens_Atta`, `lens_Deta`), so the aperture limits are
+  re-read at the right moment, and the fan alert.
 
 It needs a TCP port on the container that the camera can reach.
 

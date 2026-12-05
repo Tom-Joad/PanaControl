@@ -12,6 +12,10 @@ only comes with a new major version.
   without downloading them, and `--slot` picks the card. It looks for the size
   from which a download fails with HTTP 404.
 
+### Docs
+- Plainer wording in the README, the Unraid guide and the protocol and phone
+  app notes.
+
 ## [3.7.4] - 2026-12-04
 
 ### Changed

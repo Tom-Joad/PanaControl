@@ -46,7 +46,7 @@ Returns UPnP XML. Relevant fields in the `<device>` element:
 | `pana:X_FirmVersion` | Firmware version |
 | `pana:X_AdditionalFunction` | contains `CPRemoteView` when remote control works |
 
-The request has no side effects and needs no session. So it serves as a
+The request has no side effects and needs no session, so it can be used as a
 reachability test.
 
 ## Registration
@@ -80,15 +80,15 @@ comma-separated format. Observed while an older session was still occupied.
 
 So the status code is no help in telling them apart, only the body, and that
 is not fully known: the interim reply alone came in two spellings, with and
-without `_no_msg`. Whoever excludes a list of known error forms runs after
-the firmware.
+without `_no_msg`. A check that only rejects a list of known error forms has to be updated
+whenever the firmware answers in a new form.
 
 The reverse check is reliable: the first field must be **exactly** `ok`, and
 the last one must look like a session ID. Only sixteen-digit hex strings have
 been seen there; in all other forms the same position holds `open`, which
 would otherwise pass as a session.
 
-**The gap between attempts decides.** Measured: at half-second intervals the
+**The gap between attempts decides whether the registration succeeds.** Measured: at half-second intervals the
 camera stayed at `ok_under_research_no_msg` for twelve attempts and then
 stopped answering at all. With three seconds between attempts, the second one
 succeeded, reproduced several times. Asking quickly keeps the camera stuck in
@@ -102,7 +102,7 @@ the prompt.
 briefly shows "not connected to the app", and **a running video recording is
 aborted with it**.
 
-The exact moment matters, as observed on the device: a network dropout alone
+As observed on the device, a network dropout alone
 does no harm. The recording continues during the radio silence and **is only
 aborted at the moment the connection is set up again**. So the session stays
 valid on the camera as long as only the network is gone.
@@ -124,7 +124,7 @@ after that the camera reported `play`. So a recording does not survive such
 an outage; the app starts it again instead (`RESUME_WINDOW` in
 `app.py`).
 
-When it does, the order matters. In four logged cases the camera dropped into
+In four logged cases of such a restart, the camera dropped into
 `play` after the recording had ended, 6 to 11 s after the registration.
 A `video_recstart` sent before that drop, with `cammode` still `rec`, was
 refused with `err_critical`, and the `recmode` right after it with
@@ -199,8 +199,7 @@ moment the camera is still in `rec`, so the command is moot. Afterwards it
 drops into playback, and without a second attempt it stays there.
 
 **In playback mode `startstream` is acknowledged with `ok`, but not a single
-datagram arrives.** So a silent stream is not a network problem first, but a
-hint at `cammode`. Cross-checked: 25 s of listening on the UDP port after a
+datagram arrives.** So when the stream stays silent, check `cammode` before the network. Cross-checked: 25 s of listening on the UDP port after a
 clean `startstream` in playback gave zero packets.
 
 Not accepted: `camcmd&value=rec_mode` and `setsetting&type=cammode` (both
@@ -405,17 +404,17 @@ Sixty seconds of continuous operation, WLAN in the 5 GHz band:
 | Stream interruptions | none |
 | Session over 60 s | stable |
 
-So a frame fits comfortably into one datagram; reassembly across packet
-boundaries is not needed on the application level.
+So a frame fits into one datagram, and the application does not have to
+reassemble frames across packets.
 
-**On the IP level it very much is.** 23.5 KB clearly exceed any usual MTU: a
+The IP layer does: 23.5 KB exceed any usual MTU, so a
 frame is split into about 17 IP fragments, at 30 frames per second more than
 500 packets. If a single fragment is lost, the receiver drops the whole
 frame.
 
 That sets a requirement for the network path: **no NAT between camera and
-receiver.** Address translation has to reassemble fragmented datagrams first,
-and that is exactly where they get lost under load. In a container this means
+receiver.** Address translation has to reassemble fragmented datagrams first
+and loses them there under load. In a container this means
 an own address on the LAN (macvlan/ipvlan) or host networking instead of
 bridge with port mapping.
 
@@ -677,9 +676,8 @@ success: `accctrl` with the types `req_acc_dis`, `req_acc_d`, `req_acc_del`,
 the camera), and `stopstream` and `camcmd&value=stopstream` without a session
 (both `err_critical`).
 
-The remedy remains restarting the camera. Hence, unchanged: every path that
-ends the app must send `stopstream`. That is not optional, but the only
-safeguard there is.
+The only remedy is restarting the camera. So every path that ends the app
+must send `stopstream`; it is the only safeguard there is.
 
 **Commands go through, but no picture arrives.** Two causes; check them in
 this order. First `cammode`: if it says `play`, the camera sends nothing,
@@ -691,5 +689,5 @@ tightly set HTTP timeout allows. Measured: with a five-second timeout it ran
 into it, with fifteen it didn't. A call that timed out still takes effect:
 the camera finishes the change, only the reply comes too late.
 
-**`err_critical` on `recmode`.** Not a defect, but the hint that the camera is
-already in record mode. See the section on the mode change.
+**`err_critical` on `recmode`.** It means that the camera is already in
+record mode. See the section on the mode change.
