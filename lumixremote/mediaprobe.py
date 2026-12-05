@@ -11,6 +11,11 @@ decompiled phone app. This run checks them on a real camera and answers:
   * Which fields does `getstate` carry on this model?
   * Does the JPEG in a live view datagram start at 32 + (u16 at offset 30)?
 
+With `--sizes` the samples are replaced by a check of how the camera answers
+for clips of every size: only the reply headers of HEAD, GET and `Range` at
+the start, at 4 GiB and at the end, no file contents. That looks for the size
+from which the camera stops serving a file.
+
 Nothing on the camera is changed, deleted or recorded. The camera is switched
 to playback for the listing and back to record mode afterwards. The run
 refuses to start while a recording is running.
@@ -19,6 +24,7 @@ Only one remote session exists per camera: stop PanaControl before the run.
 
 Usage:
     python3 -m lumixremote.mediaprobe --ip 192.0.2.10
+    python3 -m lumixremote.mediaprobe --ip 192.0.2.10 --sizes --slot sd1
 """
 
 from __future__ import annotations
@@ -47,6 +53,9 @@ from .stream import SOI
 
 log = logging.getLogger("mediaprobe")
 
+
+# Where a 32-bit byte count of the camera would wrap around.
+FOUR_GIB = 1 << 32
 
 # The fixed part of a live view datagram, as the phone app reads it.
 DATAGRAM_FIXED = 32
@@ -140,8 +149,12 @@ class EventListener:
 
 class Probe:
     def __init__(self, ip: str, name: str, port: int, outdir: pathlib.Path,
-                 list_max: int, download_mb: int):
+                 list_max: int, download_mb: int, sizes: bool = False,
+                 slot: str = "", sizes_max: int = 16):
         self.ip = ip
+        self.sizes = sizes
+        self.slot = slot
+        self.sizes_max = sizes_max
         self.port = port
         self.outdir = outdir
         self.list_max = list_max
@@ -252,6 +265,11 @@ class Probe:
         self.report["playmode_reply"] = reply
         mode = self.watch_mode(8, until="play", hold=1.0)
         self.report["cammode_for_listing"] = mode
+        if self.slot:
+            reply = self.raw(mode="setsetting", type="current_sd", value=self.slot)
+            print(f"      current_sd={self.slot} -> {' '.join(reply.split())[:120]}")
+            self.report["slot"] = {"asked": self.slot, "reply": reply}
+            time.sleep(2)   # protocol.md: the listing was read two seconds later
 
     def step_folders(self) -> list[dict[str, str]]:
         print("\n[5/9] Folders and number of files")
@@ -398,6 +416,69 @@ class Probe:
             self.fetch(label, res, dest)
             self.cam.get_state()
 
+    def answer(self, method: str, url: str, headers: dict[str, str],
+               byte_range: str = "") -> dict:
+        """Status and size headers of one request; the body is never read."""
+        if byte_range:
+            headers = {**headers, "Range": f"bytes={byte_range}"}
+        try:
+            with self.http.stream(method, url, headers=headers) as r:
+                return {"status": r.status_code,
+                        "x_file_size": r.headers.get("X-FILE_SIZE", ""),
+                        "content_length": r.headers.get("Content-Length", ""),
+                        "content_range": r.headers.get("Content-Range", "")}
+        except httpx.HTTPError as exc:
+            return {"error": str(exc)}
+
+    def step_sizes(self, items: list[Entry]) -> None:
+        print("\n[7/9] How the camera answers for clips of every size (headers only)")
+        clips: list[Resource] = []
+        for entry in items:
+            for res in entry.resources:
+                if res.url and ("MP4" in res.kind or "MOV" in res.kind
+                                or res.mime.startswith("video/")):
+                    clips.append(res)
+
+        def size_of(res: Resource) -> int:
+            try:
+                return int(res.size)
+            except ValueError:
+                return 0
+
+        clips.sort(key=size_of)
+        if len(clips) > self.sizes_max:
+            # Spread over the whole range, the smallest and largest included.
+            step = (len(clips) - 1) / (self.sizes_max - 1)
+            picked = [clips[round(i * step)] for i in range(self.sizes_max)]
+            print(f"      {len(clips)} clips listed, {len(picked)} of them checked")
+            clips = picked
+        if not clips:
+            print("      no clips in the listing")
+        headers = {"User-Agent": DOWNLOAD_AGENT, **self.cam._headers()}
+        results = []
+        for res in clips:
+            size = size_of(res)
+            checks = {
+                "head": self.answer("HEAD", res.url, headers),
+                "get": self.answer("GET", res.url, headers),
+                "range_start": self.answer("GET", res.url, headers, "0-1023"),
+                "range_open": self.answer("GET", res.url, headers, "0-"),
+            }
+            if size > FOUR_GIB:
+                checks["range_below_4gib"] = self.answer(
+                    "GET", res.url, headers, f"{FOUR_GIB - 1024}-{FOUR_GIB - 1}")
+                checks["range_above_4gib"] = self.answer(
+                    "GET", res.url, headers, f"{FOUR_GIB}-{FOUR_GIB + 1023}")
+            if size > 1024:
+                checks["range_end"] = self.answer(
+                    "GET", res.url, headers, f"{size - 1024}-{size - 1}")
+            short = " ".join(f"{k}={v.get('status', 'x')}" for k, v in checks.items())
+            print(f"      {res.filename or '-':<14} {size / 1e9:8.2f} GB  {short}")
+            results.append({"name": res.filename, "kind": res.kind, "listed_size": size,
+                            "url_path": httpx.URL(res.url).path, **checks})
+            self.cam.get_state()   # keepalive between the files
+        self.report["sizes"] = results
+
     def step_back_to_rec(self) -> bool:
         print("\n[8/9] Back to record mode")
         for attempt in range(3):
@@ -484,7 +565,10 @@ class Probe:
             self.step_playmode()
             folders = self.step_folders()
             items = self.step_list(folders)
-            self.step_download(items)
+            if self.sizes:
+                self.step_sizes(items)
+            else:
+                self.step_download(items)
             if self.step_back_to_rec():
                 self.step_state_and_stream()
             return 0
@@ -503,6 +587,13 @@ def main(argv: list[str] | None = None) -> int:
                         help="entries to list per folder at most")
     parser.add_argument("--download-mb", type=int, default=32,
                         help="megabytes to fetch per sample file at most")
+    parser.add_argument("--sizes", action="store_true",
+                        help="check the answers for clips of every size instead "
+                             "of downloading samples")
+    parser.add_argument("--sizes-max", type=int, default=16,
+                        help="clips to check with --sizes at most")
+    parser.add_argument("--slot", choices=("sd1", "sd2"), default="",
+                        help="card slot to list (default: the current one)")
     parser.add_argument("--outdir", type=pathlib.Path,
                         default=pathlib.Path("out/mediaprobe"))
     parser.add_argument("-v", "--verbose", action="store_true")
@@ -514,7 +605,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     try:
         return Probe(args.ip, args.name, args.port, args.outdir,
-                     args.list_max, args.download_mb).run()
+                     args.list_max, args.download_mb, args.sizes, args.slot,
+                     max(args.sizes_max, 2)).run()
     except LumixError as exc:
         print(f"\nFailed: {exc}", file=sys.stderr)
         return 1
