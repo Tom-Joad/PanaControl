@@ -47,7 +47,8 @@ import httpx
 from .camera import DESCRIPTOR_PATH, DESCRIPTOR_PORT, Camera, LumixError
 from .events import event_url, local_ip_towards  # noqa: F401
 from .media import (CDS_PATH, DLNA_AGENT, DOWNLOAD_AGENT, SOAP_ACTION,  # noqa: F401
-                    BrowseResult, Entry, Resource, _local, browse_envelope,
+                    BrowseResult, Entry, MediaFile, Resource, _local, browse_envelope,
+                    item_from_entry,
                     parse_browse, parse_protocol_info)
 from .stream import SOI
 
@@ -154,7 +155,7 @@ class Probe:
         self.ip = ip
         self.sizes = sizes
         self.slot = slot
-        self.sizes_max = sizes_max
+        self.sizes_max = max(sizes_max, 2)   # the spread divides by sizes_max - 1
         self.port = port
         self.outdir = outdir
         self.list_max = list_max
@@ -432,20 +433,10 @@ class Probe:
 
     def step_sizes(self, items: list[Entry]) -> None:
         print("\n[7/9] How the camera answers for clips of every size (headers only)")
-        clips: list[Resource] = []
-        for entry in items:
-            for res in entry.resources:
-                if res.url and ("MP4" in res.kind or "MOV" in res.kind
-                                or res.mime.startswith("video/")):
-                    clips.append(res)
-
-        def size_of(res: Resource) -> int:
-            try:
-                return int(res.size)
-            except ValueError:
-                return 0
-
-        clips.sort(key=size_of)
+        # The files the downloader would fetch, picked by its own rules.
+        clips: list[MediaFile] = sorted(
+            (f for e in items if (item := item_from_entry(e)) and item.video
+             for f in item.files), key=lambda f: f.size)
         if len(clips) > self.sizes_max:
             # Spread over the whole range, the smallest and largest included.
             step = (len(clips) - 1) / (self.sizes_max - 1)
@@ -454,28 +445,24 @@ class Probe:
             clips = picked
         if not clips:
             print("      no clips in the listing")
-        headers = {"User-Agent": DOWNLOAD_AGENT, **self.cam._headers()}
+        headers = {"User-Agent": DOWNLOAD_AGENT, **self.cam.session_headers()}
         results = []
-        for res in clips:
-            size = size_of(res)
-            checks = {
-                "head": self.answer("HEAD", res.url, headers),
-                "get": self.answer("GET", res.url, headers),
-                "range_start": self.answer("GET", res.url, headers, "0-1023"),
-                "range_open": self.answer("GET", res.url, headers, "0-"),
-            }
+        for clip in clips:
+            size = clip.size
+            ranges = [("range_start", "0-1023"), ("range_open", "0-")]
             if size > FOUR_GIB:
-                checks["range_below_4gib"] = self.answer(
-                    "GET", res.url, headers, f"{FOUR_GIB - 1024}-{FOUR_GIB - 1}")
-                checks["range_above_4gib"] = self.answer(
-                    "GET", res.url, headers, f"{FOUR_GIB}-{FOUR_GIB + 1023}")
+                ranges += [("range_below_4gib", f"{FOUR_GIB - 1024}-{FOUR_GIB - 1}"),
+                           ("range_above_4gib", f"{FOUR_GIB}-{FOUR_GIB + 1023}")]
             if size > 1024:
-                checks["range_end"] = self.answer(
-                    "GET", res.url, headers, f"{size - 1024}-{size - 1}")
+                ranges.append(("range_end", f"{size - 1024}-{size - 1}"))
+            checks = {"head": self.answer("HEAD", clip.url, headers),
+                      "get": self.answer("GET", clip.url, headers),
+                      **{name: self.answer("GET", clip.url, headers, byte_range)
+                         for name, byte_range in ranges}}
             short = " ".join(f"{k}={v.get('status', 'x')}" for k, v in checks.items())
-            print(f"      {res.filename or '-':<14} {size / 1e9:8.2f} GB  {short}")
-            results.append({"name": res.filename, "kind": res.kind, "listed_size": size,
-                            "url_path": httpx.URL(res.url).path, **checks})
+            print(f"      {clip.name:<14} {size / 1e9:8.2f} GB  {short}")
+            results.append({"name": clip.name, "kind": clip.kind, "listed_size": size,
+                            "url_path": httpx.URL(clip.url).path, **checks})
             self.cam.get_state()   # keepalive between the files
         self.report["sizes"] = results
 
@@ -605,8 +592,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     try:
         return Probe(args.ip, args.name, args.port, args.outdir,
-                     args.list_max, args.download_mb, args.sizes, args.slot,
-                     max(args.sizes_max, 2)).run()
+                     args.list_max, args.download_mb, sizes=args.sizes,
+                     slot=args.slot, sizes_max=args.sizes_max).run()
     except LumixError as exc:
         print(f"\nFailed: {exc}", file=sys.stderr)
         return 1
