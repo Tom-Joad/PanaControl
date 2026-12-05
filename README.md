@@ -112,7 +112,7 @@ download folder, **Download all** everything that is not there yet.
   back. The cards can't be opened while a recording runs.
 * A file is called `<name>.<size>.part` until it is complete. A download
   that was cancelled or interrupted (the camera out of reach, the container
-  restarted) continues from there the next time, it does not start over.
+  restarted) continues from there the next time.
 * A saved file carries the time it was recorded, not the time of the
   download. The app reads it from the clip itself; where a file names none,
   it takes the time the camera gives for it, read in the container's time
