@@ -5,6 +5,12 @@ All notable changes to this project are listed here. Versions follow
 upgrading (a renamed or removed setting, a changed network or volume setup)
 only comes with a new major version.
 
+## [3.8.1] - 2026-12-09
+
+### Security
+- Security updates of the distribution packages, picked up by rebuilding the image:
+  - `sqlite-libs` 3.54.1-r0 (CVE-2026-119373, CVE-2026-119374, CVE-2026-119379)
+
 ## [3.8.0] - 2026-12-05
 
 ### Added
@@ -463,6 +469,7 @@ guide, `docs/unraid.md`).
 Unversioned development: protocol layer, live view, autofocus, recording,
 ISO, the container and the Unraid template.
 
+[3.8.1]: https://github.com/Tom-Joad/PanaControl/compare/v3.8.0...v3.8.1
 [3.8.0]: https://github.com/Tom-Joad/PanaControl/compare/v3.7.4...v3.8.0
 [3.7.4]: https://github.com/Tom-Joad/PanaControl/compare/v3.7.3...v3.7.4
 [3.7.3]: https://github.com/Tom-Joad/PanaControl/compare/v3.7.2...v3.7.3
