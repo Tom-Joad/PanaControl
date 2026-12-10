@@ -36,7 +36,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import __version__, logging_setup
+from . import __version__, dns, logging_setup
 from .camera import BadReply, Camera, CameraState, LumixError, NotReachable
 from .events import EventSubscriber
 from .media import MediaManager
@@ -1589,6 +1589,10 @@ async def stream_mjpeg(request: Request) -> StreamingResponse:
 
 def main() -> int:
     import uvicorn
+
+    # musl fails a lookup when the DNS server answers NXDOMAIN for the IPv6
+    # address of a name that has an IPv4 one; see dns.py.
+    dns.install()
 
     level = os.environ.get("LUMIX_LOG_LEVEL", "INFO").upper()
     logging_setup.configure(level)

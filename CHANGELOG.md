@@ -5,6 +5,15 @@ All notable changes to this project are listed here. Versions follow
 upgrading (a renamed or removed setting, a changed network or volume setup)
 only comes with a new major version.
 
+## [Unreleased]
+
+### Fixed
+- A camera given by a local name (`LUMIX_CAMERA_IP`) is reachable when the DNS
+  server answers NXDOMAIN for the IPv6 address, as a Cloudflare Gateway
+  override with only an IPv4 address does. The image's C library (musl)
+  failed the whole lookup with `Name does not resolve`; PanaControl now
+  retries it for IPv4 and IPv6 alone.
+
 ## [3.8.2] - 2026-12-10
 
 ### Security
@@ -478,6 +487,7 @@ guide, `docs/unraid.md`).
 Unversioned development: protocol layer, live view, autofocus, recording,
 ISO, the container and the Unraid template.
 
+[Unreleased]: https://github.com/Tom-Joad/PanaControl/compare/v3.8.2...HEAD
 [3.8.2]: https://github.com/Tom-Joad/PanaControl/compare/v3.8.1...v3.8.2
 [3.8.1]: https://github.com/Tom-Joad/PanaControl/compare/v3.8.0...v3.8.1
 [3.8.0]: https://github.com/Tom-Joad/PanaControl/compare/v3.7.4...v3.8.0
