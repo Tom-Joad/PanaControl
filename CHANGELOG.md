@@ -5,7 +5,7 @@ All notable changes to this project are listed here. Versions follow
 upgrading (a renamed or removed setting, a changed network or volume setup)
 only comes with a new major version.
 
-## [Unreleased]
+## [3.8.3] - 2026-12-10
 
 ### Fixed
 - A camera given by a local name (`LUMIX_CAMERA_IP`) is reachable when the DNS
@@ -487,7 +487,7 @@ guide, `docs/unraid.md`).
 Unversioned development: protocol layer, live view, autofocus, recording,
 ISO, the container and the Unraid template.
 
-[Unreleased]: https://github.com/Tom-Joad/PanaControl/compare/v3.8.2...HEAD
+[3.8.3]: https://github.com/Tom-Joad/PanaControl/compare/v3.8.2...v3.8.3
 [3.8.2]: https://github.com/Tom-Joad/PanaControl/compare/v3.8.1...v3.8.2
 [3.8.1]: https://github.com/Tom-Joad/PanaControl/compare/v3.8.0...v3.8.1
 [3.8.0]: https://github.com/Tom-Joad/PanaControl/compare/v3.7.4...v3.8.0
