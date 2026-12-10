@@ -5,6 +5,15 @@ All notable changes to this project are listed here. Versions follow
 upgrading (a renamed or removed setting, a changed network or volume setup)
 only comes with a new major version.
 
+## [3.8.2] - 2026-12-10
+
+### Security
+- Security updates of the distribution packages, picked up by rebuilding the image:
+  - `pyc` 3.14.11-r0 (CVE-2026-115791)
+  - `python3-pyc` 3.14.11-r0 (CVE-2026-115791)
+  - `python3-pycache-pyc0` 3.14.11-r0 (CVE-2026-115791)
+  - `python3` 3.14.11-r0 (CVE-2026-115791)
+
 ## [3.8.1] - 2026-12-09
 
 ### Security
@@ -469,6 +478,7 @@ guide, `docs/unraid.md`).
 Unversioned development: protocol layer, live view, autofocus, recording,
 ISO, the container and the Unraid template.
 
+[3.8.2]: https://github.com/Tom-Joad/PanaControl/compare/v3.8.1...v3.8.2
 [3.8.1]: https://github.com/Tom-Joad/PanaControl/compare/v3.8.0...v3.8.1
 [3.8.0]: https://github.com/Tom-Joad/PanaControl/compare/v3.7.4...v3.8.0
 [3.7.4]: https://github.com/Tom-Joad/PanaControl/compare/v3.7.3...v3.7.4
