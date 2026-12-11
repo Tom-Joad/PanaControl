@@ -1152,6 +1152,7 @@ function renderMedia(m) {
   const items = mediaItems;
   const total = items.reduce((sum, i) => sum + i.size, 0);
   const done = items.filter((i) => i.state === "done").length;
+  const tooLarge = items.filter((i) => i.too_large).length;
 
   let note = m.folder_problem || m.list_error || "";
   if (!note && lastStatus && lastStatus.status === "media" && lastStatus.error) note = lastStatus.error;
@@ -1162,10 +1163,11 @@ function renderMedia(m) {
     ? (m.ready ? "Reading the cards" : "Switching the camera to playback")
     : items.length + (items.length === 1 ? " file, " : " files, ") + fmtSize(total)
       + (done ? ", " + done + " already saved" : "")
+      + (tooLarge ? ", " + tooLarge + " only by card reader" : "")
       + (m.free != null ? " · " + fmtSize(m.free) + " free in the folder" : "");
 
   const busy = m.queued > 0;
-  el("media-all").disabled = !m.listed || !!m.folder_problem || done === items.length;
+  el("media-all").disabled = !m.listed || !!m.folder_problem || done + tooLarge === items.length;
   el("media-cancel").disabled = !busy;
   el("media-refresh").disabled = busy || !m.ready;
 
@@ -1229,7 +1231,7 @@ function renderRow(item, folderProblem) {
   const row = mediaRows.get(item.id);
   if (!row) return;
   const percent = item.size ? (100 * item.done / item.size).toFixed(1) : "0.0";
-  const shown = [item.name, item.size, item.state, item.error, item.thumb,
+  const shown = [item.name, item.size, item.state, item.error, item.thumb, item.too_large,
                  item.state === "active" ? percent : "", folderProblem].join("|");
   if (shown === row.shown) return;
   row.shown = shown;
@@ -1244,14 +1246,17 @@ function renderRow(item, folderProblem) {
   if (item.state === "active") parts.push("downloading, " + percent + " %");
   else if (item.state === "queued") parts.push("waiting");
   else if (item.state === "done") parts.push("saved");
+  else if (item.too_large) parts.push(item.error);
   else if (item.state === "failed") parts.push("failed: " + item.error);
   row.meta.textContent = parts.join(" · ");
-  row.meta.classList.toggle("failed", item.state === "failed");
+  row.meta.classList.toggle("failed", item.state === "failed" || item.too_large);
   row.bar.style.visibility = item.state === "active" ? "visible" : "hidden";
   row.bar.firstChild.style.width = percent + "%";
   row.button.textContent = item.state === "done" ? "Saved"
+                         : item.too_large ? "Card reader"
                          : item.state === "failed" ? "Try again" : "Download";
-  row.button.disabled = folderProblem || ["done", "queued", "active"].includes(item.state);
+  row.button.disabled = folderProblem || item.too_large
+                        || ["done", "queued", "active"].includes(item.state);
 }
 
 async function mediaCommand(path, payload) {

@@ -2083,6 +2083,37 @@ def test_a_run_that_cannot_save_a_file_ends_failed_with_the_reason(card, tmp_pat
     assert session.calls == ["enter", "leave"]
 
 
+def test_a_file_of_4_gb_or_more_is_not_asked_for_and_points_to_a_card_reader(card, monkeypatch):
+    monkeypatch.setattr(mediamod, "WIFI_LIMIT", len(CLIP))     # the clip counts as 4 GB
+    fake = FakeCard()
+    manager = card(fake)
+    _wait(lambda: manager.snapshot()["listed"])
+    item = _item(manager)
+    assert item["too_large"] and "card reader" in item["error"]
+    assert manager.enqueue(None) == 0 and manager.enqueue([item["id"]]) == 0
+    assert fake.ranges == []        # the camera was never asked for the file
+
+
+def test_a_run_with_a_file_of_4_gb_or_more_saves_the_rest_and_ends_failed(card, tmp_path, monkeypatch):
+    monkeypatch.setattr(mediamod, "WIFI_LIMIT", len(CLIP))
+    session = SyncSession()
+    fake = FakeCard()
+    manager = card(fake, session)
+    manager.start_sync(session.enter, session.leave)
+    _wait(lambda: manager.sync_state()["status"] == "failed")
+    state = manager.sync_state()
+    assert state["error"].startswith("P1000001.MOV: 4 GB or more")
+    assert state["files"][0]["result"] == "too_large"
+    assert "card reader" in state["files"][0]["error"]
+    assert fake.ranges == [] and session.calls == ["enter", "leave"]
+
+    # Copied into the folder with a card reader, it counts as there.
+    (tmp_path / "P1000001.MOV").write_bytes(CLIP)
+    manager.start_sync(session.enter, session.leave)
+    _wait(lambda: manager.sync_state()["status"] == "done")
+    assert manager.sync_state()["files"][0]["result"] == "present"
+
+
 def test_a_run_ends_when_a_recording_closes_the_cards(card, monkeypatch):
     session = SyncSession()
     release = threading.Event()

@@ -579,6 +579,14 @@ a broken download can be resumed.
 At that rate a large clip takes long: one of the three had 178 GB, which is
 almost nine hours.
 
+**Large files are not sent.** Measured on 2026-12-05 with
+`python3 -m lumixremote.mediaprobe --sizes`: the camera answers `HEAD`, `GET`
+and every `Range` with `HTTP 404` for a clip of 8.42 GB, and sends one of
+0.89 GB. Nothing between the two was measured; the limit is most likely
+4 GiB (a 32-bit size). PanaControl does not ask for a file of 4 GiB or more
+and points to a card reader instead, so the 178 GB clip above cannot be
+fetched over Wi-Fi at all.
+
 Unmeasured: photos (JPEG and RAW), MP4 clips, a complete download of a large
 file, whether the session survives it, and what happens when a second file
 is fetched at the same time.

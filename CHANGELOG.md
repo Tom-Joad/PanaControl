@@ -5,6 +5,15 @@ All notable changes to this project are listed here. Versions follow
 upgrading (a renamed or removed setting, a changed network or volume setup)
 only comes with a new major version.
 
+## [Unreleased]
+
+### Changed
+- Files of 4 GB or more are no longer asked for: the camera does not send
+  them over Wi-Fi (HTTP 404, measured with `mediaprobe --sizes`). The cards
+  view marks them "copy it with a card reader", **Download all** leaves them
+  out, and a run started by a script saves the rest and reports them as
+  `too_large`. Copied into the download folder, such a file counts as saved.
+
 ## [3.8.3] - 2026-12-10
 
 ### Fixed
@@ -487,6 +496,7 @@ guide, `docs/unraid.md`).
 Unversioned development: protocol layer, live view, autofocus, recording,
 ISO, the container and the Unraid template.
 
+[Unreleased]: https://github.com/Tom-Joad/PanaControl/compare/v3.8.3...HEAD
 [3.8.3]: https://github.com/Tom-Joad/PanaControl/compare/v3.8.2...v3.8.3
 [3.8.2]: https://github.com/Tom-Joad/PanaControl/compare/v3.8.1...v3.8.2
 [3.8.1]: https://github.com/Tom-Joad/PanaControl/compare/v3.8.0...v3.8.1

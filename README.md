@@ -107,6 +107,9 @@ If a device locks anyway, set its auto-lock to never.
 length and the size of each file. **Download** saves one file into the
 download folder, **Download all** everything that is not there yet.
 
+* A file of 4 GB or more can only be copied with a card reader: the camera
+  does not send it over Wi-Fi. The list marks it, and PanaControl does not
+  try. Copied into the download folder, it counts as saved.
 * The camera has to be in playback for this, so there is no live view and
   no recording while the cards are open; **Back to live view** switches
   back. The cards can't be opened while a recording runs.
@@ -144,7 +147,7 @@ before, without the interface:
 | Call | Effect |
 |---|---|
 | `POST /api/media/sync` | Start a run: open the cards, save what was not saved before from both slots, close the cards again. Answers `202` with the state; `409` while a recording runs, a run is under way, no folder is mapped or the list of saved files can't be read |
-| `GET /api/media/sync` | The running or the last run: `status` (`idle`, `running`, `done`, `failed`, `cancelled`), `error`, `started`, `finished` and `folder`. While it runs also `step` (`listing`, `downloading`), `counts` (how many files are `saved`, `present`, `saved_before`, `failed`, `queued`, `active`, `pending`), `remaining` bytes and `rate` in bytes per second. Once it has ended, `files` names every file with `name`, `card`, `size` and its `result`: `saved` in this run, `present` (was in the folder already), `saved_before` (saved earlier and no longer in the folder, so not fetched again), `failed` (with `error`) or `skipped` (not reached) |
+| `GET /api/media/sync` | The running or the last run: `status` (`idle`, `running`, `done`, `failed`, `cancelled`), `error`, `started`, `finished` and `folder`. While it runs also `step` (`listing`, `downloading`), `counts` (how many files are `saved`, `present`, `saved_before`, `failed`, `too_large`, `queued`, `active`, `pending`), `remaining` bytes and `rate` in bytes per second. Once it has ended, `files` names every file with `name`, `card`, `size` and its `result`: `saved` in this run, `present` (was in the folder already), `saved_before` (saved earlier and no longer in the folder, so not fetched again), `failed` (with `error`), `too_large` (4 GB or more, which the camera does not send over Wi-Fi; copy it with a card reader) or `skipped` (not reached). A run with a `too_large` file still saves the others and ends `failed` until that file is in the folder |
 | `POST /api/media/sync/cancel` | End the run and give the camera back; the part file of the current download stays and is continued next time |
 
 The files land in the download folder, under the names the camera gave them.
