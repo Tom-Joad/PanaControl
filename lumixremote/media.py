@@ -46,6 +46,13 @@ THUMBNAIL_KINDS = ("CAM_TN", "CAM_LRGTN")
 # An unmapped VOLUME is an anonymous Docker volume: it lives in Docker's own
 # storage and would fill it with video.
 ANONYMOUS_VOLUME = re.compile(r"/volumes/[0-9a-f]{64}/_data$")
+# The camera does not send a file of 4 GB or more over Wi-Fi: HEAD, GET and
+# every `Range` answer HTTP 404 (DC-GH6, firmware 3.01, `mediaprobe --sizes`,
+# 2026-12-05: 0.89 GB was sent, 8.42 GB was not; nothing measured between).
+# Such a file is not asked for; the interface points to a card reader.
+WIFI_LIMIT = 4 * 1024 ** 3
+TOO_LARGE = "4 GB or more: the camera does not send it over Wi-Fi, copy it with a card reader"
+
 # The list of what was saved before, kept in the download folder itself.
 SAVED_LIST = "panacontrol-saved.json"
 SAVED_FORMAT = "panacontrol-saved/1"
@@ -396,6 +403,11 @@ class MediaItem:
     def name(self) -> str:
         return ", ".join(f.name for f in self.files) or self.title
 
+    @property
+    def too_large(self) -> bool:
+        """Does the camera refuse one of the files over Wi-Fi? See WIFI_LIMIT."""
+        return any(f.size >= WIFI_LIMIT for f in self.files)
+
 
 def item_from_entry(entry: Entry) -> MediaItem | None:
     """Turn a listed entry into an item; None for folders and empty entries."""
@@ -610,6 +622,8 @@ class MediaManager:
             return "saved_before"
         if item.state == "done":
             return "present" if item.id in self._sync.present else "saved"
+        if item.too_large:
+            return "too_large"
         if item.state == "failed":
             return "failed"
         return "skipped" if final else item.state or "pending"
@@ -618,9 +632,11 @@ class MediaManager:
         """Freeze the run's result. Before any reset: it reads the items."""
         run = self._sync
         run.status, run.step, run.error, run.finished = status, "", error, time.time()
-        run.files = [{"name": i.name, "card": i.slot, "size": i.size,
-                      "result": self._result_locked(i, final=True), "error": i.error}
-                     for i in self._items.values()]
+        run.files = []
+        for i in self._items.values():
+            result = self._result_locked(i, final=True)
+            run.files.append({"name": i.name, "card": i.slot, "size": i.size, "result": result,
+                              "error": TOO_LARGE if result == "too_large" else i.error})
         run.leave = None
         log.info("media_sync_ended", extra={"status": status, "error": error})
 
@@ -641,7 +657,10 @@ class MediaManager:
             # left then counts as not saved either.
             if failed or any(i.state != "done" and i.id not in run.earlier
                              for i in self._items.values()):
-                reason = failed[0].error if failed else "not every file was saved"
+                large = [i for i in self._items.values() if i.too_large and i.state != "done"]
+                reason = (failed[0].error if failed
+                          else f"{large[0].name}: {TOO_LARGE}" if large
+                          else "not every file was saved")
                 return lambda: self._finish_sync("failed", reason)
             return lambda: self._finish_sync("done")
         if not self.session.media_ready:
@@ -708,7 +727,7 @@ class MediaManager:
         added = 0
         for item_id in ids:
             item = self._items.get(item_id)
-            if item is None or item.state in ("queued", "active", "done"):
+            if item is None or item.state in ("queued", "active", "done") or item.too_large:
                 continue
             item.state, item.error = "queued", ""
             self._changed_locked(item)
@@ -768,7 +787,9 @@ class MediaManager:
         def row(i: MediaItem) -> dict:
             return {"id": i.id, "name": i.name, "title": i.title, "size": i.size,
                     "duration": i.duration, "video": i.video, "state": i.state,
-                    "slot": i.slot, "done": i.done, "error": i.error,
+                    "slot": i.slot, "done": i.done,
+                    "error": TOO_LARGE if i.too_large and i.state != "done" else i.error,
+                    "too_large": i.too_large and i.state != "done",
                     "thumb": bool(self._thumbs.get(i.id))}
 
         with self._cond:
