@@ -5,7 +5,7 @@ All notable changes to this project are listed here. Versions follow
 upgrading (a renamed or removed setting, a changed network or volume setup)
 only comes with a new major version.
 
-## [Unreleased]
+## [3.9.0] - Unreleased
 
 ### Changed
 - Files of 4 GB or more are no longer asked for: the camera does not send
