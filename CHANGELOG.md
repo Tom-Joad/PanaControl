@@ -5,9 +5,11 @@ All notable changes to this project are listed here. Versions follow
 upgrading (a renamed or removed setting, a changed network or volume setup)
 only comes with a new major version.
 
-## [3.9.0] - Unreleased
+## [3.9.0] - 2026-12-12
 
 ### Changed
+- Updated dependencies:
+  - linuxserver/baseimage-alpine from 3.24 to 3.25
 - Files of 4 GB or more are no longer asked for: the camera does not send
   them over Wi-Fi (HTTP 404, measured with `mediaprobe --sizes`). The cards
   view marks them "copy it with a card reader", **Download all** leaves them
@@ -496,7 +498,7 @@ guide, `docs/unraid.md`).
 Unversioned development: protocol layer, live view, autofocus, recording,
 ISO, the container and the Unraid template.
 
-[Unreleased]: https://github.com/Tom-Joad/PanaControl/compare/v3.8.3...HEAD
+[3.9.0]: https://github.com/Tom-Joad/PanaControl/compare/v3.8.3...v3.9.0
 [3.8.3]: https://github.com/Tom-Joad/PanaControl/compare/v3.8.2...v3.8.3
 [3.8.2]: https://github.com/Tom-Joad/PanaControl/compare/v3.8.1...v3.8.2
 [3.8.1]: https://github.com/Tom-Joad/PanaControl/compare/v3.8.0...v3.8.1
