@@ -41,7 +41,7 @@ RUN apk upgrade --no-cache \
  && python3 -m venv /lsiopy \
  && /lsiopy/bin/pip install --no-cache-dir --requirement /app/requirements.txt \
  && /lsiopy/bin/pip uninstall --yes pip \
- && rm -f /etc/s6-overlay/s6-rc.d/user/contents.d/svc-cron
+ && rm -f /etc/s6-overlay/user-bundles.d/user/contents.d/svc-cron
 
 COPY lumixremote/ /app/lumixremote/
 # s6 services (init-panacontrol-config, svc-panacontrol) and the start banner.
