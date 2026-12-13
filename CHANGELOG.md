@@ -5,6 +5,14 @@ All notable changes to this project are listed here. Versions follow
 upgrading (a renamed or removed setting, a changed network or volume setup)
 only comes with a new major version.
 
+## [Unreleased]
+
+### Changed
+- The services are defined in `/etc/s6-overlay/user-bundles.d`, where the
+  linuxserver.io base image on Alpine 3.25 reads them. In the old place
+  (`s6-rc.d/user`) the base image skipped its own list of start-up steps
+  and no longer logged `[ls.io-init] done.`
+
 ## [3.9.0] - 2026-12-12
 
 ### Changed
@@ -498,6 +506,7 @@ guide, `docs/unraid.md`).
 Unversioned development: protocol layer, live view, autofocus, recording,
 ISO, the container and the Unraid template.
 
+[Unreleased]: https://github.com/Tom-Joad/PanaControl/compare/v3.9.0...HEAD
 [3.9.0]: https://github.com/Tom-Joad/PanaControl/compare/v3.8.3...v3.9.0
 [3.8.3]: https://github.com/Tom-Joad/PanaControl/compare/v3.8.2...v3.8.3
 [3.8.2]: https://github.com/Tom-Joad/PanaControl/compare/v3.8.1...v3.8.2
