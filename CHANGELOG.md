@@ -5,6 +5,14 @@ All notable changes to this project are listed here. Versions follow
 upgrading (a renamed or removed setting, a changed network or volume setup)
 only comes with a new major version.
 
+## [3.9.5] - 2026-12-18
+
+### Security
+- Security updates of the distribution packages, picked up by rebuilding the image:
+  - `busybox-binsh` 1.38.0-r12 (CVE-2026-124747)
+  - `busybox` 1.38.0-r13 (CVE-2025-60876, CVE-2026-124747, CVE-2026-38755)
+  - `ssl_client` 1.38.0-r12 (CVE-2026-124747)
+
 ## [3.9.4] - 2026-12-17
 
 ### Security
@@ -529,6 +537,7 @@ guide, `docs/unraid.md`).
 Unversioned development: protocol layer, live view, autofocus, recording,
 ISO, the container and the Unraid template.
 
+[3.9.5]: https://github.com/Tom-Joad/PanaControl/compare/v3.9.4...v3.9.5
 [3.9.4]: https://github.com/Tom-Joad/PanaControl/compare/v3.9.3...v3.9.4
 [3.9.3]: https://github.com/Tom-Joad/PanaControl/compare/v3.9.2...v3.9.3
 [3.9.2]: https://github.com/Tom-Joad/PanaControl/compare/v3.9.1...v3.9.2
