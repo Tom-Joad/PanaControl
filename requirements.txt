@@ -2,8 +2,8 @@
 # build installs the same versions (read from a built image with
 # importlib.metadata).
 httpx==0.29.0
-fastapi==0.165.2
-uvicorn==0.55.0
+fastapi==0.168.0
+uvicorn==0.56.0
 
 annotated-doc==0.0.7
     # via fastapi
@@ -19,7 +19,7 @@ h11==0.16.0
     # via httpcore, uvicorn
 httpcore==1.0.9
     # via httpx
-idna==3.21
+idna==3.22
     # via anyio, httpx
 opentelemetry-api==1.46.1
     # via fastapi
