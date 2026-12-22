@@ -286,7 +286,7 @@ class Controller:
     RETRY_DELAY = 5.0       # wait after a failed connection attempt
     CHURN_WINDOW = 45.0     # sessions held this briefly count as a dispute
     CHURN_ALARM = 2         # warn after this many in a row
-    BAD_REPLY_LIMIT = 3     # unreadable replies in a row before the session is dropped
+    BAD_REPLY_LIMIT = 3     # unreadable or busy replies in a row before the session is dropped
     RETRY_MAX = 60.0        # upper limit of the growing wait
     # Minimum gap between two startstream calls, and the grace period after
     # the first. Measured on the device: a second call three seconds after the
@@ -506,6 +506,11 @@ class Controller:
             except BadReply as exc:
                 self._garbled(exc)
             except LumixError as exc:
+                if exc.reply == "err_busy" and self.camera.connected:
+                    # "Busy right now" at first (protocol.md); only when it
+                    # goes on, the session is given up.
+                    self._garbled(exc)
+                    continue
                 # The camera answered and refused. That is different; only a
                 # fresh attempt helps.
                 self._fail(exc)
@@ -517,10 +522,11 @@ class Controller:
                 log.exception("keeper_error")
                 self._stop.wait(self.RETRY_DELAY)
 
-    def _garbled(self, exc: BadReply) -> None:
-        """A reply that could not be read: tolerated a few times in a row.
+    def _garbled(self, exc: LumixError) -> None:
+        """A reply that could not be read, or err_busy: tolerated a few times
+        in a row.
 
-        One broken reply says nothing about the session, and dropping it
+        One such reply says nothing about the session, and dropping it
         would end a running recording with the re-registration. Only a
         repeated one counts as a loss. Without a session, it is an ordinary
         failed attempt.
@@ -532,7 +538,7 @@ class Controller:
             self._fail(exc)
             self._stop.wait(self._backoff())
             return
-        log.warning("reply_unreadable", extra={
+        log.warning("state_query_busy" if exc.reply else "reply_unreadable", extra={
             "count": self._bad_replies, "error": str(exc)})
         self._stop.wait(self.TICK)
 

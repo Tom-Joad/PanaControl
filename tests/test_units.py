@@ -1088,6 +1088,19 @@ def test_one_unreadable_reply_does_not_cost_the_session(running_controller):
     assert controller.snapshot()["status"] == "online"
 
 
+def test_one_busy_reply_does_not_cost_the_session(running_controller):
+    ok = CameraState(raw={"cammode": "rec"})
+    controller = running_controller([ok] * 5 + [LumixError("busy", reply="err_busy")])
+    assert _until(lambda: controller.camera.polls > 10)
+    assert controller.camera.connects == 1
+
+
+def test_repeated_busy_replies_drop_the_session(running_controller):
+    ok = CameraState(raw={"cammode": "rec"})
+    controller = running_controller([ok] * 5 + [LumixError("busy", reply="err_busy")] * 3)
+    assert _until(lambda: controller.camera.connects == 2)
+
+
 def test_repeated_unreadable_replies_drop_the_session(running_controller):
     from lumixremote.camera import BadReply
     controller = running_controller()
