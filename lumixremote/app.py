@@ -389,6 +389,13 @@ class Controller:
         # Counts stops through the app, so a poll that started before a stop
         # can't bring the ended recording back.
         self._stop_seq = 0
+        # Neither playmode nor recmode may reach a camera that records. A
+        # start through the app is only known to be a recording once the
+        # camera has answered it, so the lock is held over the start, over
+        # opening the cards and over every change of mode; the counter tells
+        # a change of mode that the state it was decided on is out of date.
+        self._mode_lock = threading.Lock()
+        self._start_seq = 0
         self._rec_mode_since: float | None = None
         self._rec_off_since: float | None = None
         self._rec_dropped = False
@@ -611,6 +618,7 @@ class Controller:
         last_recmode = 0.0
 
         while time.monotonic() < deadline and not self._stop.is_set():
+            start_seq = self._start_seq
             state = self.camera.get_state()
             self._last_seen = time.monotonic()
             mode = state.raw.get("cammode", "rec")
@@ -635,8 +643,8 @@ class Controller:
                 if now - last_recmode >= self.SETTLE_RETRY:
                     last_recmode = now
                     try:
-                        self.camera.set_rec_mode()
-                        log.info("recmode_sent", extra={"cammode": mode})
+                        if self._change_mode(self.camera.set_rec_mode, start_seq):
+                            log.info("recmode_sent", extra={"cammode": mode})
                     except LumixError as exc:
                         # err_critical here only means "already in record mode"
                         log.info("recmode_refused", extra={"error": str(exc)})
@@ -731,9 +739,19 @@ class Controller:
         with self._lock:
             return self._state.recording
 
+    def _change_mode(self, command: Callable[[], None], start_seq: int) -> bool:
+        """Send recmode or playmode, unless a recording was started through
+        the app since the state was read that the change is based on."""
+        with self._mode_lock:
+            if start_seq != self._start_seq:
+                self._last_poll = 0.0   # look again before anything is changed
+                return False
+            command()
+            return True
+
     def _read_state(self) -> None:
         """Poll the camera and decide whether it can stream at all."""
-        stop_seq = self._stop_seq
+        stop_seq, start_seq = self._stop_seq, self._start_seq
         state = self.camera.get_state()
         # It answered, so a running dropout is over.
         self._unreachable_since = None
@@ -752,7 +770,7 @@ class Controller:
             log.info("media_closed_recording")
             self._media = False
         if self._media:
-            self._hold_playback(mode)
+            self._hold_playback(mode, start_seq)
             return
 
         if mode == "rec":
@@ -778,7 +796,9 @@ class Controller:
             # only drive it into err_busy.
             self._recmode_tried = True
             try:
-                self.camera.set_rec_mode()
+                if not self._change_mode(self.camera.set_rec_mode, start_seq):
+                    self._recmode_tried = False
+                    return
                 # The change takes effect at once. Check right away instead
                 # of wasting a whole poll interval.
                 self._last_poll = 0.0
@@ -818,7 +838,7 @@ class Controller:
             with self._lock:
                 self._settings[name] = value
 
-    def _hold_playback(self, mode: str) -> None:
+    def _hold_playback(self, mode: str, start_seq: int) -> None:
         """Keep the camera in playback while the media view is open."""
         if mode == "play":
             self._set(status="media", error="")
@@ -832,7 +852,8 @@ class Controller:
             if self._streaming:
                 self.camera.stop_stream()
                 self._streaming = False
-            self.camera.set_play_mode()
+            if not self._change_mode(self.camera.set_play_mode, start_seq):
+                return
             self._last_poll = 0.0   # check right away
             log.info("playmode_sent", extra={"cammode": mode})
         except LumixError as exc:
@@ -847,9 +868,11 @@ class Controller:
         """Open the media view. Refused while a recording runs or is wanted."""
         if not self.camera.connected:
             raise LumixError("No connection to the camera")
-        if self._recording() or self._rec_wanted:
-            raise LumixError("A recording is running: stop it before opening the cards")
-        self._media = True
+        with self._mode_lock:
+            # Waits for a start that is under way: its answer decides.
+            if self._recording() or self._rec_wanted:
+                raise LumixError("A recording is running: stop it before opening the cards")
+            self._media = True
         with self._lock:
             slot = self._state.raw.get("current_sd", "")
             # An SSD in use is listed as the first slot and can't be selected
@@ -967,12 +990,14 @@ class Controller:
         self.camera.autofocus()
 
     def rec_start(self) -> None:
-        self._not_in_cards()
-        self.camera.rec_start()
-        with self._lock:
-            self._rec_end = None
-        self._rec_wanted = True
-        self._resume_armed = False
+        with self._mode_lock:
+            self._not_in_cards()
+            self._start_seq += 1
+            self.camera.rec_start()
+            with self._lock:
+                self._rec_end = None
+            self._rec_wanted = True
+            self._resume_armed = False
 
     def rec_stop(self) -> None:
         # Cleared first: a state poll between the stop and its reply must not

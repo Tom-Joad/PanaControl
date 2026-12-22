@@ -1597,6 +1597,64 @@ def test_a_recording_started_on_the_camera_closes_the_cards(viewer):
     assert "playmode" not in camera.calls
 
 
+def test_the_cards_wait_for_a_start_that_is_under_way(viewer):
+    controller, camera, _ = viewer
+    started, answer = threading.Event(), threading.Event()
+
+    def slow_start():
+        started.set()
+        answer.wait(5)
+
+    camera.rec_start = slow_start
+    start = threading.Thread(target=controller.rec_start)
+    start.start()
+    assert started.wait(5)
+    refused: list[str] = []
+
+    def open_cards():
+        try:
+            controller.media_open()
+        except LumixError as exc:
+            refused.append(str(exc))
+
+    cards = threading.Thread(target=open_cards)
+    cards.start()
+    cards.join(0.2)
+    answer.set()
+    start.join(5)
+    cards.join(5)
+    assert refused and "recording is running" in refused[0]
+    assert not controller.media_wanted
+
+
+@pytest.mark.parametrize("cards_open", [True, False])
+def test_no_mode_change_after_a_start_the_poll_did_not_see(viewer, cards_open):
+    # The state still says 'off' when a recording is started through the app
+    # while the keeper decides on playmode or recmode.
+    controller, camera, _ = viewer
+    if cards_open:
+        controller.media_open()
+        controller._streaming = True
+
+        def close_and_start():      # runs while the keeper sends stopstream
+            controller.media_close()
+            controller.rec_start()
+
+        camera.stop_stream = close_and_start
+    else:
+        camera.mode = "play"
+        polled = camera.get_state
+
+        def start_meanwhile():
+            state = polled()
+            controller.rec_start()
+            return state
+
+        camera.get_state = start_meanwhile
+    controller._read_state()
+    assert camera.calls == ["rec_start"]
+
+
 # ------------------------------------------------------------ appprobe ---
 
 from lumixremote import appprobe  # noqa: E402
