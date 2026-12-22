@@ -966,6 +966,50 @@ def test_health_follows_the_receiver():
         del appmod.app.state.controller
 
 
+@pytest.mark.parametrize("host, url", [
+    ("", "http://127.0.0.1:8080/api/health"),
+    ("0.0.0.0", "http://127.0.0.1:8080/api/health"),
+    ("192.0.2.20", "http://192.0.2.20:8080/api/health"),
+    ("::", "http://[::1]:8080/api/health"),
+    ("2001:db8::1", "http://[2001:db8::1]:8080/api/health"),
+])
+def test_the_health_check_asks_where_the_interface_listens(host, url):
+    from lumixremote.healthcheck import health_url
+    assert health_url(host, "8080") == url
+
+
+def test_the_health_check_follows_the_answer(monkeypatch):
+    import http.server
+
+    from lumixremote import healthcheck
+
+    seen = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            seen.append((self.path, self.headers["Host"]))
+            self.send_response(status)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args): pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("LUMIX_WEB_HOST", "127.0.0.1")
+    monkeypatch.setenv("LUMIX_WEB_PORT", str(server.server_port))
+    try:
+        status = 200
+        assert healthcheck.main() == 0
+        status = 503
+        assert healthcheck.main() == 1
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert seen == [("/api/health", "localhost")] * 2
+    assert healthcheck.main() == 1      # nothing listens any more
+
+
 def test_health_is_not_ready_without_a_controller():
     assert client.get("/api/health").status_code == 503
 

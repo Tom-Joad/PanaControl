@@ -493,6 +493,7 @@ it nothing is recorded. Stop PanaControl first. The replies land in
 | `lumixremote/app.py` | Connection keeper, routes, MJPEG output |
 | `lumixremote/media.py` | Listing the cards, download queue with resume |
 | `lumixremote/events.py` | Subscription to the camera's events (recording started, ended, why) |
+| `lumixremote/healthcheck.py` | The container's health check |
 | `lumixremote/static/` | Interface without a build step, stylesheets and fonts; `app/` holds the home-screen manifest, icons and the keep-awake video |
 | `lumixremote/probe.py` | Measuring run and results |
 | `lumixremote/mediaprobe.py` | Test of listing, download, events and state |
