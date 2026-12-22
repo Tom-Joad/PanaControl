@@ -4,8 +4,10 @@
 # container (S6_BEHAVIOUR_IF_STAGE2_FAILS=2) with an ERROR line in the log.
 
 # The app can't start without the camera's address. A mounted config.toml
-# (LUMIX_CONFIG) may provide it instead.
-if [[ -z ${LUMIX_CAMERA_IP} ]] && [[ ! -f ${LUMIX_CONFIG:-/nonexistent} ]]; then
+# (LUMIX_CONFIG, or /app/config.toml) may provide it instead. The app runs in
+# /app, so a relative path counts from there.
+cd /app || exit 1
+if [[ -z ${LUMIX_CAMERA_IP} ]] && [[ ! -f ${LUMIX_CONFIG:-config.toml} ]]; then
     echo "ERROR: LUMIX_CAMERA_IP is required: set it to the camera's address" >&2
     exit 1
 fi
