@@ -372,6 +372,8 @@ class MediaFile:
     kind: str
     # Recording time by the camera's clock, from the listing or the download.
     recorded: str = ""
+    # The size comes from a reply for this file, not from the listing.
+    size_stated: bool = False
 
 
 @dataclass
@@ -488,6 +490,7 @@ class MediaManager:
     CHUNK = 256 * 1024
     RETRY_WAIT = 5.0         # between two attempts on the same file
     GIVE_UP_AFTER = 900.0    # without a single new byte
+    MAX_RESTARTS = 3         # part files thrown away because no size fits
     INDEX_WAIT = 60.0        # for the camera to build its index
     THUMB_CACHE = 2000
     RESERVE = 64 * 1024 * 1024   # free space kept on the target
@@ -1096,17 +1099,24 @@ class MediaManager:
             return
         part = target.with_name(f"{target.name}.{file.size}.part")
         last_progress = time.monotonic()
+        # Without a size in the reply, the one in the listing may be wrong.
+        # Then the file is complete where two replies in a row ended by
+        # themselves: the second one was asked for what comes after.
+        ended_at = -1
+        restarts = 0
+        leftover = True     # the part file is from an earlier run
 
         while True:
             self._check_cancel()
             offset = part.stat().st_size if part.exists() else 0
-            if file.size and offset > file.size:
+            if file.size and offset > file.size and (leftover or file.size_stated):
                 part.unlink()
                 offset = 0
+            leftover = False
             if file.size and offset == file.size:
                 break
             free = shutil.disk_usage(self.folder).free
-            if file.size and free < file.size - offset + self.RESERVE:
+            if file.size and free < max(file.size - offset, 0) + self.RESERVE:
                 raise NoSpace(
                     f"not enough space in the download folder for {file.name}")
             try:
@@ -1120,14 +1130,24 @@ class MediaManager:
                     # The session may just be coming back after a dropout;
                     # that is an interruption, not the end of the download.
                     raise httpx.TransportError(f"card slot not selected: {exc}") from exc
-                got = self._fetch(item, file, part, offset, base)
+                got = self._fetch(item, file, part, offset, base, ended_at)
             except httpx.HTTPError as exc:
+                ended_at = -1
                 got = part.stat().st_size - offset if part.exists() else 0
                 log.info("media_download_interrupted", extra={
                     "file": file.name, "at": offset + max(got, 0), "error": str(exc)})
             else:
+                size = part.stat().st_size if part.exists() else 0
                 if not file.size:
                     break       # size unknown: the reply's end is the file's end
+                if offset and not size:
+                    restarts += 1
+                    if restarts > self.MAX_RESTARTS:
+                        raise FileRefused(f"{file.name}: the camera names no size that fits the file")
+                elif size and size == ended_at and not file.size_stated:
+                    self._correct_size(item, file, size)
+                    break
+                ended_at = size
             if got > 0:
                 last_progress = time.monotonic()
             elif time.monotonic() - last_progress > self.GIVE_UP_AFTER:
@@ -1161,14 +1181,24 @@ class MediaManager:
             return
         log.debug("media_time_set", extra={"file": file.name, "source": source})
 
+    def _correct_size(self, item: MediaItem, file: MediaFile, size: int) -> None:
+        log.info("media_size_corrected", extra={
+            "file": file.name, "listed": file.size, "actual": size})
+        with self._cond:
+            file.size = size
+            self._changed_locked(item)
+
     def _fetch(self, item: MediaItem, file: MediaFile, part: pathlib.Path,
-               offset: int, base: int) -> int:
-        """One request; appends to the part file. Returns the bytes received."""
+               offset: int, base: int, ended_at: int = -1) -> int:
+        """One request; appends to the part file. Returns the bytes received.
+        `ended_at` is the length at which the reply before ended by itself."""
         headers = {"User-Agent": DOWNLOAD_AGENT, **self.session.media_headers()}
         if offset:
             headers["Range"] = f"bytes={offset}-"
         received = 0
         with self._http.stream("GET", file.url, headers=headers) as r:
+            if offset and r.status_code == 416 and offset == ended_at and not file.size_stated:
+                return 0        # nothing comes after: that was all of it
             if offset and r.status_code == 416:
                 # The part file reaches past the file's real end: the size in
                 # the listing was wrong. Start over; the reply then says it.
@@ -1176,14 +1206,12 @@ class MediaManager:
                 return 0
             file.recorded = r.headers.get("X-REC_DATE_TIME", "") or file.recorded
             actual = self._size_from(r)
+            if actual:
+                file.size_stated = True
             if actual and actual != file.size:
                 # The reply knows the size better than the listing, where
                 # placeholders were seen (for the preview pictures).
-                log.info("media_size_corrected", extra={
-                    "file": file.name, "listed": file.size, "actual": actual})
-                with self._cond:
-                    file.size = actual
-                    self._changed_locked(item)
+                self._correct_size(item, file, actual)
             if offset and r.status_code == 200:
                 offset = 0      # the camera ignored Range: start over
             elif offset and (r.status_code != 206 or not r.headers.get(

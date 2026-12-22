@@ -2125,6 +2125,55 @@ def test_the_size_in_the_reply_outranks_the_one_in_the_listing(card, tmp_path):
     assert _item(manager)["size"] == len(CLIP)
 
 
+class Unstated(FakeCard):
+    """No reply names the size, and the listing is wrong about it."""
+
+    def __init__(self, listed: int, after_the_end: int):
+        super().__init__()
+        self.listed, self.after_the_end = listed, after_the_end
+
+    def __call__(self, request):
+        if request.url.path == "/Server0/CDS_control":
+            return httpx.Response(200, text=_listing(size=self.listed))
+        if request.url.path.endswith(".JPG"):
+            return super().__call__(request)
+        asked = request.headers.get("range", "")
+        self.ranges.append(asked)
+        if asked == f"bytes={len(CLIP)}-" and self.after_the_end != 200:
+            return httpx.Response(self.after_the_end)
+        return httpx.Response(200, content=CLIP)
+
+
+@pytest.mark.parametrize("listed", [5000, 50000])
+@pytest.mark.parametrize("after_the_end", [416, 200])
+def test_a_wrong_size_without_a_better_one_does_not_load_forever(card, tmp_path, listed, after_the_end):
+    fake = Unstated(listed, after_the_end)
+    manager = card(fake)
+    _wait(lambda: manager.snapshot()["listed"])
+    manager.enqueue(None)
+    _wait(lambda: _item(manager)["state"] == "done")
+    assert fake.ranges == ["", f"bytes={len(CLIP)}-"]
+    assert (tmp_path / "P1000001.MOV").read_bytes() == CLIP
+    assert _item(manager)["size"] == len(CLIP)
+
+
+def test_a_reply_cut_short_is_not_the_end_while_the_camera_names_the_size(card, tmp_path):
+    class Short(FakeCard):
+        def __call__(self, request):
+            if not request.url.path.endswith(".MOV") or request.headers.get("range"):
+                return super().__call__(request)
+            self.ranges.append("")
+            return httpx.Response(200, content=CLIP[:3000])     # no size, a clean end
+
+    fake = Short()
+    manager = card(fake)
+    _wait(lambda: manager.snapshot()["listed"])
+    manager.enqueue(None)
+    _wait(lambda: _item(manager)["state"] == "done")
+    assert fake.ranges == ["", "bytes=3000-"]
+    assert (tmp_path / "P1000001.MOV").read_bytes() == CLIP
+
+
 def test_a_slot_that_cannot_be_selected_yet_is_an_interruption_not_the_end(card, tmp_path, monkeypatch):
     monkeypatch.setattr(mediamod.MediaManager, "SLOT_SETTLE", 0.0)
 
