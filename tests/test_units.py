@@ -447,6 +447,29 @@ def test_resuming_gives_up_after_a_few_tries(keeper):
     assert poll(5, recording=False) == ["rec_start"] * appmod.Controller.RESUME_TRIES
 
 
+def test_a_resumed_recording_stopped_on_the_camera_stays_stopped(keeper):
+    controller, poll = keeper
+    poll(0.5, recording=True)
+    poll(5, recording=False, mode="play")
+    poll(1, recording=False)
+    assert poll(5, recording=False) == ["rec_start"]
+    poll(5, recording=True)             # it runs again
+    for _ in range(10):                 # stopped on the camera, within RESUME_WINDOW
+        assert poll(5, recording=False) == ["rec_start"]
+    assert controller._rec_wanted is False
+
+
+def test_a_resumed_recording_is_resumed_again_after_another_loss(keeper):
+    controller, poll = keeper
+    poll(0.5, recording=True)
+    poll(5, recording=False, mode="play")
+    poll(1, recording=False)
+    poll(5, recording=False)
+    poll(5, recording=True)
+    controller._fail(LumixError("session refused"))
+    assert controller._resume_armed is True
+
+
 def test_a_recording_started_after_the_registration_is_never_resumed(keeper):
     # Registration at 0 s, recording started in the app at 15 s, stopped on
     # the camera body at 50 s (the camera stays in 'rec').

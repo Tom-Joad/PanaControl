@@ -937,6 +937,10 @@ class Controller:
             self._rec_off_since = None
             if first_poll:
                 self._resume_armed = True
+            elif self._resumes:
+                # Started again after the registration, and it runs: ending
+                # from now on, it was stopped on purpose.
+                self._resume_armed = False
             return
         if not self._rec_wanted:
             return
