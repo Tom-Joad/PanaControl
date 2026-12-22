@@ -2163,8 +2163,28 @@ def test_only_the_camera_may_report_events():
         assert httpx.request("NOTIFY", url, content=NOTIFY_STOPPED).status_code == 200
         assert seen == [("VRec", "err_UsrStp")]
         subscriber.camera_ip = "192.0.2.10"     # now the sender is a stranger
-        assert httpx.request("NOTIFY", url, content=NOTIFY_STOPPED).status_code == 403
+        # Closed without an answer, before a thread is started for it.
+        with pytest.raises(httpx.TransportError):
+            httpx.request("NOTIFY", url, content=NOTIFY_STOPPED)
         assert len(seen) == 1
+        threads = threading.active_count()
+        with socket.create_connection(("127.0.0.1", port), 5) as idle:
+            assert idle.recv(1) == b""
+            assert threading.active_count() == threads
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_silent_connection_does_not_hold_a_thread_for_good():
+    subscriber = eventsmod.EventSubscriber("127.0.0.1", 0, lambda g, v: None,
+                                           transport=httpx.MockTransport(FakeEventCamera()))
+    server = subscriber._listen()
+    server.RequestHandlerClass.timeout = 0.2
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with socket.create_connection(("127.0.0.1", server.server_port), 5) as idle:
+            assert idle.recv(1) == b""      # closed by the server after the timeout
     finally:
         server.shutdown()
         server.server_close()
