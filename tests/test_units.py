@@ -1171,6 +1171,34 @@ def test_stop_without_any_session_sends_nothing():
     assert controller.camera.closed
 
 
+@pytest.mark.parametrize("granted_late", [False, True])
+def test_a_stop_during_the_registration_leaves_no_session_behind(monkeypatch, granted_late):
+    controller = appmod.Controller(appmod.Config(camera_ip="192.0.2.10"))
+    camera = controller.camera
+    controller.stream = QuietStream()
+    camera.info.udn = "x"
+    camera.describe = lambda: camera.info
+    asked, sent = threading.Event(), []
+
+    def reply(**params):
+        sent.append(params.get("type") or params["mode"])
+        if sent[-1] == "req_acc_e":
+            asked.set()
+            if granted_late:            # the answer comes after the stop
+                controller._stop.wait(5)
+                return "ok,DC-TEST,remote,open,0123456789abcdef"
+            return "ok_under_research,DC-TEST,remote,open"
+        return "<camrply><result>ok</result></camrply>"
+
+    monkeypatch.setattr(camera, "_get_raw", reply)
+    controller._thread = threading.Thread(target=controller._run, daemon=True)
+    controller._thread.start()
+    assert asked.wait(5)
+    controller.stop()
+    assert not controller._thread.is_alive()
+    assert sent == ["req_acc_g", "req_acc_e"] + (["stopstream"] if granted_late else [])
+
+
 def test_a_forced_end_of_the_server_still_releases_the_session(monkeypatch):
     # SIGTERM and then Ctrl+C: uvicorn ends without the lifespan's shutdown
     # and repeats the signals, SIGTERM among them.

@@ -357,12 +357,12 @@ class Controller:
 
     def __init__(self, cfg: Config):
         self.cfg = cfg
+        self._stop = threading.Event()
         self.camera = Camera(cfg.camera_ip, device_name=cfg.device_name,
-                             timeout=CAMERA_TIMEOUT)
+                             timeout=CAMERA_TIMEOUT, stop=self._stop)
         self.stream = LiveStream(port=cfg.stream_port, source=cfg.camera_ip)
 
         self._lock = threading.Lock()
-        self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._release_lock = threading.Lock()
         self._released = False
@@ -517,6 +517,8 @@ class Controller:
             except BadReply as exc:
                 self._garbled(exc)
             except LumixError as exc:
+                if self._stop.is_set():
+                    return
                 if exc.reply == "err_busy" and self.camera.connected:
                     # "Busy right now" at first (protocol.md); only when it
                     # goes on, the session is given up.
@@ -592,6 +594,8 @@ class Controller:
         # connect() waits for the confirmation on the camera's display. On
         # first contact that can take a while, afterwards it goes through.
         self.camera.connect()
+        if self._stop.is_set():
+            return      # stop() sends stopstream for the session just granted
         self._streaming = False
         self._registered_at = time.monotonic()
         self._connected_at = self._registered_at
