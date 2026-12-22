@@ -2175,6 +2175,31 @@ def test_a_wrong_size_without_a_better_one_does_not_load_forever(card, tmp_path,
     assert _item(manager)["size"] == len(CLIP)
 
 
+@pytest.mark.parametrize("listed", [5000, 0])
+def test_a_file_listed_with_a_wrong_size_is_saved_once(card, tmp_path, listed):
+    class Lying(FakeCard):
+        def __call__(self, request):
+            if request.url.path == "/Server0/CDS_control":
+                return httpx.Response(200, text=_listing(size=listed))
+            return super().__call__(request)
+
+    # Saved by an older version, which did not note the real size.
+    (tmp_path / "P1000001.MOV").write_bytes(CLIP)
+    fake = Lying()
+    manager = card(fake)
+    _wait(lambda: manager.snapshot()["listed"])
+    assert manager.enqueue(None) == 1
+    _wait(lambda: _item(manager)["state"] == "done")
+    files = [p.name for p in tmp_path.iterdir()]
+    assert sorted(files) == ["P1000001.MOV", "panacontrol-saved.json"]
+
+    # From now on it is known, also to the next start of the app.
+    again = card(fake)
+    _wait(lambda: again.snapshot()["listed"])
+    assert (_item(again)["state"], _item(again)["size"]) == ("done", len(CLIP))
+    assert fake.ranges == [""]
+
+
 def test_a_reply_cut_short_is_not_the_end_while_the_camera_names_the_size(card, tmp_path):
     class Short(FakeCard):
         def __call__(self, request):

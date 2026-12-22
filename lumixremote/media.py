@@ -338,18 +338,35 @@ class SavedList:
             log.warning("saved_list_unreadable", extra={"error": str(exc)})
             return set()
 
-    def add(self, files: list[tuple[str, int, str, str]]) -> None:
+    def real_sizes(self) -> dict[tuple[str, int, str], int]:
+        """The real size of files the camera lists with a wrong one, as a
+        download found it: by name, listed size and length."""
+        try:
+            return {self._key(e): e["real_size"] for e in self._load()
+                    if isinstance(e.get("real_size"), int)}
+        except ValueError:
+            return {}       # known() says so in the log
+
+    def add(self, files: list[tuple[str, int, str, str]],
+            real_sizes: dict[tuple[str, int, str], int] | None = None) -> None:
         """Note each (name, size, length, card) whose first three are not
-        listed yet."""
+        listed yet, and the real size where the listed one was wrong."""
+        real_sizes = real_sizes or {}
         try:
             entries = self._load()
             known = {self._key(e) for e in entries}
-            new = [f for f in dict.fromkeys(files) if f[1] > 0 and f[:3] not in known]
-            if not new:
+            new = [f for f in dict.fromkeys(files)
+                   if (f[1] > 0 or f[:3] in real_sizes) and f[:3] not in known]
+            corrected = [e for e in entries
+                         if e.get("real_size") != real_sizes.get(self._key(e), e.get("real_size"))]
+            if not new and not corrected:
                 return
             now = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
             entries += [{"name": name, "size": size, "duration": duration, "card": card, "saved": now}
                         for name, size, duration, card in new]
+            for entry in entries:
+                if self._key(entry) in real_sizes:
+                    entry["real_size"] = real_sizes[self._key(entry)]
             temp = self.path.with_name(self.path.name + ".tmp")
             temp.write_text(json.dumps({"format": SAVED_FORMAT, "files": entries}, indent=1) + "\n",
                             encoding="utf-8")
@@ -980,9 +997,11 @@ class MediaManager:
         if folder_problem(self.folder):
             return
         saved = SavedList(self.folder)
-        known = saved.known()
+        known, real_sizes = saved.known(), saved.real_sizes()
         present: list[tuple[str, int, str, str]] = []
         for item in items.values():
+            for file, key in zip(item.files, self._identity(item)):
+                file.size = real_sizes.get(key, file.size)
             identity = self._identity(item)
             if all(self._present(f) for f in item.files):
                 item.state, item.done = "done", item.size
@@ -1073,8 +1092,10 @@ class MediaManager:
             for file in item.files:
                 self._download_file(item, file, base)
                 base += file.size
+            real = self._identity(item)
             SavedList(self.folder).add(
-                [(*key, item.slot) for key in listed + self._identity(item)])
+                [(*key, item.slot) for key in listed + real],
+                {a: b[1] for a, b in zip(listed, real) if a != b})
             with self._cond:
                 item.state, item.done = "done", item.size
                 self._changed_locked(item)
@@ -1146,7 +1167,9 @@ class MediaManager:
             else:
                 size = part.stat().st_size if part.exists() else 0
                 if not file.size:
-                    break       # size unknown: the reply's end is the file's end
+                    # Size unknown: the reply's end is the file's end.
+                    self._correct_size(item, file, size)
+                    break
                 if offset and not size:
                     restarts += 1
                     if restarts > self.MAX_RESTARTS:
@@ -1164,6 +1187,13 @@ class MediaManager:
                 break
             self._wait_for_camera()
 
+        # The size may have turned out to be another than listed, and a copy
+        # of that size may be there already.
+        saved, target = self._saved_as(file)
+        if saved:
+            part.unlink()
+            self._progress(item, base + file.size)
+            return
         # Before the rename, which keeps the time: a file under its final
         # name counts as saved and is not touched again.
         self._set_recorded_time(part, file)

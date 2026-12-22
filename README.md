@@ -124,7 +124,8 @@ download folder, **Download all** everything that is not there yet.
   A different file of the same name is kept; the new one gets `-2` in its
   name.
 * The app keeps a list of what it has saved, `panacontrol-saved.json` in
-  the download folder, with the name, size, length and card of each file. A
+  the download folder, with the name, size, length and card of each file,
+  and its real size where the camera lists a wrong one. A
   run started by a script ([From a script](#from-a-script)) leaves out what
   is on that list, also when the file has been moved out of the folder
   since. In the interface such a file can be saved again; to have a script
