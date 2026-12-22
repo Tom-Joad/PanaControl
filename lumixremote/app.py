@@ -326,6 +326,12 @@ class Controller:
     # for recmode; if no drop comes, it goes ahead after this long in 'rec'.
     RESUME_NO_DROP = 20.0
 
+    # After an acknowledged stop the camera is still busy ending the recording:
+    # its 'done' event came about 1.5 s after the command. How long 'rec' stays
+    # 'on' is unmeasured, so for this long an 'on' is taken for the recording
+    # that was just stopped.
+    STOP_GRACE = 5.0
+
     # Why a recording ended, as the camera reports it in an event. 'done' is
     # the answer to a stop by command and needs no words.
     REC_END_REASONS = {
@@ -389,6 +395,8 @@ class Controller:
         # Counts stops through the app, so a poll that started before a stop
         # can't bring the ended recording back.
         self._stop_seq = 0
+        # When the camera acknowledged the last stop, see STOP_GRACE.
+        self._stopped_at: float | None = None
         # Neither playmode nor recmode may reach a camera that records. A
         # start through the app is only known to be a recording once the
         # camera has answered it, so the lock is held over the start, over
@@ -762,7 +770,10 @@ class Controller:
         self._set(state=state, cammode=mode)
         # A reply to a poll sent before a stop through the app may still say
         # 'rec=on'; it must not make the ended recording wanted again.
-        stale = stop_seq != self._stop_seq
+        # The same goes for one sent right after it, see STOP_GRACE.
+        stale = stop_seq != self._stop_seq or (
+            self._stopped_at is not None
+            and self._last_seen - self._stopped_at < self.STOP_GRACE)
         self._follow_recording(state.recording and not stale, mode)
 
         if self._media and state.recording:
@@ -997,6 +1008,7 @@ class Controller:
         with self._mode_lock:
             self._not_in_cards()
             self._start_seq += 1
+            self._stopped_at = None
             self.camera.rec_start()
             with self._lock:
                 self._rec_end = None
@@ -1009,7 +1021,14 @@ class Controller:
         self._stop_seq += 1
         self._rec_wanted = False
         self._resume_armed = False
+        start_seq = self._start_seq
         self.camera.rec_stop()
+        # Refused, it raises, and the recording goes on as wanted. Once more
+        # here, for a poll that got in between and still said 'on'.
+        if start_seq == self._start_seq:
+            self._stopped_at = time.monotonic()
+            self._rec_wanted = False
+            self._resume_armed = False
 
     def _begin_stream(self) -> None:
         # The receiver must listen before the camera starts sending. The

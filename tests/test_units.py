@@ -571,6 +571,48 @@ def test_a_poll_in_flight_during_a_stop_does_not_undo_it(keeper):
     assert camera.calls == ["rec_stop"]
 
 
+def test_a_poll_right_after_a_stop_does_not_undo_it(keeper):
+    # The camera acknowledged the stop, and the next poll still says 'on'.
+    controller, poll = keeper
+    camera = controller.camera = PollingCamera()
+    controller._first_poll = False
+    controller._resume_armed = False
+    camera.replies = [{"rec": "on"}, {"rec": "on"}, {"rec": "off"}]
+    controller._read_state()
+    controller.rec_stop()
+    poll.clock["now"] += 1
+    controller._read_state()
+    assert controller._rec_wanted is False
+    poll.clock["now"] += 5
+    controller._read_state()
+    assert controller._rec_end is None      # no "not through this app"
+
+
+def test_a_recording_still_running_long_after_a_stop_is_followed_again(keeper):
+    controller, poll = keeper
+    camera = controller.camera = PollingCamera()
+    controller.rec_stop()
+    poll.clock["now"] += controller.STOP_GRACE
+    camera.replies = [{"rec": "on"}]
+    controller._read_state()
+    assert controller._rec_wanted is True
+
+
+def test_a_refused_stop_leaves_the_recording_wanted(keeper):
+    controller, poll = keeper
+    camera = controller.camera = PollingCamera()
+
+    def refuse():
+        raise LumixError("refused", reply="err_busy")
+
+    camera.rec_stop = refuse
+    with pytest.raises(LumixError):
+        controller.rec_stop()
+    camera.replies = [{"rec": "on"}]
+    controller._read_state()
+    assert controller._rec_wanted is True
+
+
 def test_resume_timing_does_not_carry_over_to_a_new_registration(keeper):
     # A recording lost in one registration, no success, session lost again:
     # the next registration waits for the camera's own drop like the first.
