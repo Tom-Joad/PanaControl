@@ -1171,6 +1171,41 @@ def test_stop_without_any_session_sends_nothing():
     assert controller.camera.closed
 
 
+def test_a_forced_end_of_the_server_still_releases_the_session(monkeypatch):
+    # SIGTERM and then Ctrl+C: uvicorn ends without the lifespan's shutdown
+    # and repeats the signals, SIGTERM among them.
+    import signal
+
+    import uvicorn
+
+    controller = appmod.Controller(appmod.Config(camera_ip="192.0.2.10"))
+    controller.camera = ScriptCamera()
+    controller.stream = QuietStream()
+    controller.camera.session_id = "0123456789abcdef"
+
+    def forced(app, **_):
+        app.state.controller = controller
+        signal.raise_signal(signal.SIGTERM)
+
+    monkeypatch.setenv("LUMIX_CAMERA_IP", "192.0.2.10")
+    monkeypatch.setattr(uvicorn, "run", forced)
+    monkeypatch.setattr(appmod.dns, "install", lambda: None)
+    monkeypatch.setattr(appmod.logging_setup, "configure", lambda level: None)
+    before = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        with pytest.raises(SystemExit):
+            appmod.main()
+        assert controller.camera.calls == ["stop_stream"]
+        controller.stop()                       # the lifespan's own call, late
+        assert controller.camera.calls == ["stop_stream"]
+    finally:
+        for sig, handler in before.items():
+            signal.signal(sig, handler)
+        for name in ("controller", "config"):
+            if hasattr(appmod.app.state, name):
+                delattr(appmod.app.state, name)
+
+
 # ---------------------------------------------------------------- set_iso ---
 
 @pytest.fixture

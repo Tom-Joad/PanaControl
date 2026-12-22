@@ -23,6 +23,8 @@ import ipaddress
 import logging
 import os
 import pathlib
+import signal
+import sys
 import threading
 import time
 import tomllib
@@ -362,6 +364,8 @@ class Controller:
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._release_lock = threading.Lock()
+        self._released = False
 
         self._state = CameraState()
         self._status = "connecting"
@@ -471,8 +475,15 @@ class Controller:
 
         Without `stopstream` the camera keeps the remote session occupied and
         answers every later command with err_busy until it is power cycled.
+        Called a second time, it waits for the first call and does nothing.
         """
         self._stop.set()
+        with self._release_lock:
+            if not self._released:
+                self._release()
+                self._released = True
+
+    def _release(self) -> None:
         if self._thread:
             self._thread.join(timeout=3.0)
         # A session marked as lost is released too. Seen on the device: after
@@ -1668,18 +1679,30 @@ def main() -> int:
         "web": f"http://{cfg.web_host}:{cfg.web_port}", "log_level": level,
         "download_dir": cfg.download_dir or "-", "event_port": cfg.event_port,
     })
-    # The MJPEG stream never ends by itself. Without a deadline, uvicorn would
-    # wait for every watching browser on shutdown, and a SIGKILL after that
-    # leaves the camera's remote session occupied.
-    uvicorn.run(
-        app,
-        host=cfg.web_host,
-        port=cfg.web_port,
-        log_level="warning",
-        # uvicorn's own lines go through the JSON handler too.
-        log_config=None,
-        timeout_graceful_shutdown=3,
-    )
+    # uvicorn repeats a signal after its own shutdown. By default SIGTERM ends
+    # the process on the spot, without the release below.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        # The MJPEG stream never ends by itself. Without a deadline, uvicorn
+        # would wait for every watching browser on shutdown, and a SIGKILL
+        # after that leaves the camera's remote session occupied.
+        uvicorn.run(
+            app,
+            host=cfg.web_host,
+            port=cfg.web_port,
+            log_level="warning",
+            # uvicorn's own lines go through the JSON handler too.
+            log_config=None,
+            timeout_graceful_shutdown=3,
+        )
+    finally:
+        # A second Ctrl+C makes uvicorn skip the lifespan's shutdown. From
+        # here on another signal must not cut the release short.
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        controller: Controller | None = getattr(app.state, "controller", None)
+        if controller:
+            controller.stop()
     return 0
 
 
