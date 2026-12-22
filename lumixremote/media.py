@@ -674,6 +674,9 @@ class MediaManager:
                 run.unready_since = now
             if run.step == "listing" and now - run.unready_since > self.SYNC_READY_WAIT:
                 return lambda: self._finish_sync("failed", "The camera did not reach playback")
+            if run.step == "downloading" and now - run.unready_since > self.GIVE_UP_AFTER:
+                # Gone between two files; within one, _wait_for_camera gives up.
+                return lambda: self._finish_sync("failed", "The camera did not come back")
             return None
         run.unready_since = None
         if run.step == "listing" and self._listed and not self._relist:

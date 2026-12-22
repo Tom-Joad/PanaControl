@@ -2472,6 +2472,27 @@ def test_a_file_the_camera_refuses_does_not_stop_the_others(card, tmp_path):
     assert (tmp_path / "P1000002.MOV").read_bytes() == CLIP
 
 
+def test_a_run_ends_when_the_camera_vanishes_between_two_files(card, tmp_path, monkeypatch):
+    monkeypatch.setattr(mediamod.MediaManager, "GIVE_UP_AFTER", 0.3)
+    session = TwoFileSession()
+
+    class Vanishing(TwoFiles):
+        refused = ""
+
+        def __call__(self, request):
+            if "/DO0110001" in request.url.path:
+                session.media_ready = False     # the last thing it answers
+            return super().__call__(request)
+
+    manager = card(Vanishing(), session)
+    manager.start_sync(session.enter, session.leave)
+    _wait(lambda: manager.sync_state()["status"] == "failed", 8.0)
+    state = manager.sync_state()
+    assert "did not come back" in state["error"]
+    assert [f["result"] for f in state["files"]] == ["saved", "skipped"]
+    assert session.calls == ["enter", "leave"]
+
+
 def test_the_state_of_a_run_is_readable_before_the_first_one(card):
     state = card(FakeCard()).sync_state()
     assert (state["status"], state["files"], state["error"]) == ("idle", [], "")
