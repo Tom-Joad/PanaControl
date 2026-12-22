@@ -59,6 +59,11 @@ def test_aperture_is_empty_when_unclear():
     assert appmod.lens_anchor("ok") is None
 
 
+@pytest.mark.parametrize("limits", ["-1/256,925/256", "70000/256,925/256"])
+def test_lens_limits_out_of_range_give_no_aperture(limits):
+    assert appmod.lens_anchor(f"ok,{limits},0,0,lens") is None
+
+
 def test_iso_values_come_from_the_menu_without_duplicates():
     menu = """<menuset><item cmd_mode="setsetting" cmd_type="iso" cmd_value="auto"/>
         <item cmd_mode="setsetting" cmd_type="iso" cmd_value="200"/>
@@ -2102,6 +2107,8 @@ def test_the_focus_reply_gives_position_and_an_estimated_distance():
     assert 16000 < focus["distance_mm"] < 32000
     assert appmod.focus_from_reply("ok,10,1024")["distance_mm"] is None
     assert appmod.focus_from_reply("ok") is None
+    # The same position twice in the distance scale.
+    assert appmod.focus_from_reply("ok,300,1024,32000/300,16000/300,8000/400")["position"] == 300
 
 
 def test_focus_and_touch_need_the_live_view(viewer):

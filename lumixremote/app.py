@@ -204,7 +204,7 @@ def lens_anchor(lens_reply: str) -> bytes | None:
                 values.append(int(part.split("/")[0]))
             except ValueError:
                 return None
-    if len(values) < 2:
+    if len(values) < 2 or not all(0 <= v <= 0xFFFF for v in values[:2]):
         return None
     return (values[0].to_bytes(2, "big") + b"\x01\x00"
             + values[1].to_bytes(2, "big") + b"\x01\x00")
@@ -264,7 +264,7 @@ def focus_from_reply(reply: str) -> dict | None:
     scale.sort()
     distance = None
     for (p0, d0), (p1, d1) in zip(scale, scale[1:]):
-        if p0 <= position <= p1:
+        if p0 < p1 and p0 <= position <= p1:
             # Distances halve from mark to mark, so interpolate in the log.
             share = (position - p0) / (p1 - p0)
             distance = round(d0 * (d1 / d0) ** share)
