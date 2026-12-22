@@ -5,6 +5,61 @@ All notable changes to this project are listed here. Versions follow
 upgrading (a renamed or removed setting, a changed network or volume setup)
 only comes with a new major version.
 
+## [3.10.0] - 2026-12-22
+
+### Security
+- With `LUMIX_LOG_LEVEL=DEBUG` the log no longer contains the camera's UDN and
+  the device name from the registration. The same goes for the diagnostic
+  probes.
+- Connections to the event port that don't come from the camera are closed at
+  once, and a silent one after ten seconds. Any host on the network could tie
+  up threads of the app before.
+
+### Fixed
+- Opening the cards while a recording is starting can no longer send the
+  camera into playback.
+- A recording that was started again after a lost session stays stopped when
+  it is stopped on the camera.
+- A recording stopped in the app is no longer reported as ended elsewhere.
+- A single `err_busy` on the state query no longer gives up the session; it
+  has to come three times in a row.
+- The camera is released when the shutdown itself is cut short and when the
+  app is stopped during the registration.
+- `recmode` is sent again when a network dropout swallowed the first attempt.
+- The active card slot is put back correctly when the cards were opened twice.
+- The wait between attempts grows, up to 60 seconds, while the camera refuses
+  the registration.
+- Browser shortcuts such as Ctrl+F no longer trigger autofocus, full screen or
+  a recording, and a right-click no longer moves the focus.
+- The live view returns by itself after the app was restarted.
+- The aperture returns after a change of lens, and the lists for ISO, shutter,
+  EV and white balance after a failed read. Unusual lens data no longer causes
+  errors.
+- Before each download the camera is asked for the active card slot, so a clip
+  from the other card can't be saved under the wrong name.
+- One file the camera refuses no longer stops the whole download queue. A file
+  whose listed size is wrong is no longer downloaded without end or saved
+  again as `-2`, `-3` and so on, and files saved as `<name>-2` count as saved.
+- A run started by a script ends as `failed` when the camera stays away for 15
+  minutes between two files. The README's example script ends when the app was
+  restarted meanwhile.
+- A `config.toml` mounted at `/app/config.toml` works without `LUMIX_CONFIG`.
+- An empty or unknown `LUMIX_LOG_LEVEL` falls back to `INFO`, and the health
+  check follows `LUMIX_WEB_HOST`.
+- `run.bat probe` passes its arguments on.
+- The probes no longer kick the stream too early, leave a recording running
+  after Ctrl+C or leave the card slot changed.
+
+### Changed
+- A wrong setting stops the container with an `ERROR:` line instead of
+  restarting the app without end.
+- A second instance on the same UDP port reports the taken port instead of
+  silently sharing it.
+- The log names every environment variable that replaces a different value
+  from `config.toml`. The precedence is unchanged.
+- The changes to the camera session have been tested against a simulated
+  camera only.
+
 ## [3.9.6] - 2026-12-22
 
 ### Changed
