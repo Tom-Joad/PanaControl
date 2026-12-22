@@ -238,7 +238,7 @@ the recording ended.
 | `-e LUMIX_CAMERA_IP` | -- (required) | The camera's address |
 | `-e LUMIX_DEVICE_NAME` | `lumix-remote` | Name shown on the camera's display during registration |
 | `-e LUMIX_STREAM_PORT` | `49199` | UDP port for the live view |
-| `-e LUMIX_EVENT_PORT` | `49198` | TCP port the camera reports its events to; `0` switches them off |
+| `-e LUMIX_EVENT_PORT` | `49198` | TCP port the camera reports its events to; `0` switches them off (with `docker-compose.yml`, also remove its line under `ports`) |
 | `-e LUMIX_EVENT_HOST` | -- | Address the camera reports to, if not the container's own: with port mapping, the host's address |
 | `-e LUMIX_WEB_HOST` | `0.0.0.0` in the image | Where the interface listens |
 | `-e LUMIX_WEB_PORT` | `8080` | Port of the interface |
