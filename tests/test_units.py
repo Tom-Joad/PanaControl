@@ -870,6 +870,19 @@ def test_invalid_settings_are_logged_as_config_invalid(monkeypatch, tmp_path, ca
     assert "config_invalid" in capsys.readouterr().err
 
 
+def test_variables_that_replace_a_value_of_the_file_are_named(monkeypatch, tmp_path):
+    for name in ("LUMIX_WEB_HOST", "LUMIX_STREAM_PORT", "LUMIX_EVENT_PORT"):
+        monkeypatch.delenv(name, raising=False)
+    path = tmp_path / "config.toml"
+    path.write_text('[camera]\nip = "192.0.2.10"\n[web]\nport = 9000\n[media]\ndownload_dir = "/clips"\n')
+    monkeypatch.setenv("LUMIX_CAMERA_IP", "192.0.2.10")     # the same value
+    monkeypatch.setenv("LUMIX_WEB_PORT", "8080")
+    monkeypatch.setenv("LUMIX_DOWNLOAD_DIR", "/downloads")
+    cfg = appmod.Config.load(path)
+    assert (cfg.web_port, cfg.download_dir) == (8080, "/downloads")
+    assert cfg.overridden == ("LUMIX_WEB_PORT", "LUMIX_DOWNLOAD_DIR")
+
+
 def test_valid_settings_still_load(monkeypatch, tmp_path):
     cfg = _load(monkeypatch, tmp_path, '[camera]\nip = "192.0.2.10"\n[web]\nhost = "0.0.0.0"')
     assert (cfg.camera_ip, cfg.web_host) == ("192.0.2.10", "0.0.0.0")

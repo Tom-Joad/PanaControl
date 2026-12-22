@@ -84,10 +84,12 @@ class Config:
     # Address the camera reports to, when it is not this machine's own
     # (Docker with port mapping: the host's address).
     event_host: str = ""
+    # Variables that replaced a different value from the configuration file.
+    overridden: tuple[str, ...] = ()
 
     @classmethod
     def load(cls, path: pathlib.Path | None = None) -> "Config":
-        path = path or pathlib.Path(os.environ.get("LUMIX_CONFIG", "config.toml"))
+        path = path or pathlib.Path(os.environ.get("LUMIX_CONFIG") or "config.toml")
         data: dict = {}
         if path.exists():
             try:
@@ -108,16 +110,23 @@ class Config:
             return value
 
         camera, stream, web = section("camera"), section("stream"), section("web")
-        media = section("media")
+        media, events = section("media"), section("events")
+        overridden: list[str] = []
+
+        def note_override(env: str, table: dict, key: str) -> None:
+            if env in os.environ and key in table and os.environ[env] != str(table[key]):
+                overridden.append(env)
 
         def text(env: str, table: dict, key: str, default: str) -> str:
+            note_override(env, table, key)
             value = os.environ.get(env, table.get(key, default))
             if not isinstance(value, str):
                 raise SystemExit(f"{env} / {key} must be text, got {value!r}")
             return value
 
-        def port(env: str, value: object, allow_zero: bool = False) -> int:
-            raw = os.environ.get(env, value)
+        def port(env: str, table: dict, default: int, allow_zero: bool = False) -> int:
+            note_override(env, table, "port")
+            raw = os.environ.get(env, table.get("port", default))
             try:
                 number = int(raw) if not isinstance(raw, bool) else -1
             except (TypeError, ValueError):
@@ -144,15 +153,15 @@ class Config:
         cfg = cls(
             camera_ip=text("LUMIX_CAMERA_IP", camera, "ip", "").strip(),
             device_name=text("LUMIX_DEVICE_NAME", camera, "device_name", "lumix-remote"),
-            stream_port=port("LUMIX_STREAM_PORT", stream.get("port", 49199)),
+            stream_port=port("LUMIX_STREAM_PORT", stream, 49199),
             web_host=text("LUMIX_WEB_HOST", web, "host", "127.0.0.1"),
-            web_port=port("LUMIX_WEB_PORT", web.get("port", 8080)),
+            web_port=port("LUMIX_WEB_PORT", web, 8080),
             allowed_hosts=allowed_hosts,
             download_dir=text("LUMIX_DOWNLOAD_DIR", media, "download_dir", "").strip(),
-            event_port=port("LUMIX_EVENT_PORT", section("events").get("port", 49198),
-                            allow_zero=True),
-            event_host=text("LUMIX_EVENT_HOST", section("events"), "host", "").strip(),
+            event_port=port("LUMIX_EVENT_PORT", events, 49198, allow_zero=True),
+            event_host=text("LUMIX_EVENT_HOST", events, "host", "").strip(),
         )
+        cfg.overridden = tuple(overridden)
         if not cfg.camera_ip:
             raise SystemExit(
                 "No camera address configured. Either copy config.example.toml "
@@ -1746,6 +1755,11 @@ def main() -> int:
         "web": f"http://{cfg.web_host}:{cfg.web_port}", "log_level": level,
         "download_dir": cfg.download_dir or "-", "event_port": cfg.event_port,
     })
+    if cfg.overridden:
+        # The image sets some of these itself, so whoever mounts a
+        # config.toml doesn't see why its value has no effect.
+        log.warning("config_overridden_by_environment",
+                    extra={"variables": ", ".join(cfg.overridden)})
     # uvicorn repeats a signal after its own shutdown. By default SIGTERM ends
     # the process on the spot, without the release below.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))

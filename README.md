@@ -248,7 +248,12 @@ the recording ended.
 | `--stop-timeout 30` | -- | Time for the ordered shutdown, see above |
 
 In the container the configuration comes from environment variables, so no
-`config.toml` has to be mounted. They take precedence over `config.toml`.
+`config.toml` has to be mounted. They take precedence over `config.toml`,
+also the ones the image sets itself: `LUMIX_WEB_HOST`, `LUMIX_WEB_PORT`,
+`LUMIX_STREAM_PORT`, `LUMIX_EVENT_PORT` and `LUMIX_DOWNLOAD_DIR`
+(`/downloads`). Change those five as variables; in a mounted `config.toml`
+they have no effect. The log names every variable that replaces a different
+value from the file (`config_overridden_by_environment`).
 
 There is no `/config` volume: the app keeps no state of its own, and an
 interrupted download is continued from the part file in the download folder.
