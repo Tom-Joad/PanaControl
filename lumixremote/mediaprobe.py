@@ -155,6 +155,7 @@ class Probe:
         self.ip = ip
         self.sizes = sizes
         self.slot = slot
+        self.slot_before = ""       # to be put back at the end
         self.sizes_max = max(sizes_max, 2)   # the spread divides by sizes_max - 1
         self.port = port
         self.outdir = outdir
@@ -267,10 +268,21 @@ class Probe:
         mode = self.watch_mode(8, until="play", hold=1.0)
         self.report["cammode_for_listing"] = mode
         if self.slot:
+            try:
+                self.slot_before = self.cam.get_setting("current_sd")
+            except LumixError as exc:
+                print(f"      active slot unknown, it will not be put back: {exc}")
             reply = self.raw(mode="setsetting", type="current_sd", value=self.slot)
             print(f"      current_sd={self.slot} -> {' '.join(reply.split())[:120]}")
             self.report["slot"] = {"asked": self.slot, "reply": reply}
             time.sleep(2)   # protocol.md: the listing was read two seconds later
+
+    def restore_slot(self) -> None:
+        """Make the slot active again that was before the run."""
+        slot, self.slot_before = self.slot_before, ""
+        if slot and slot != self.slot:
+            reply = self.raw(mode="setsetting", type="current_sd", value=slot)
+            print(f"      current_sd={slot} (back) -> {' '.join(reply.split())[:120]}")
 
     def step_folders(self) -> list[dict[str, str]]:
         print("\n[5/9] Folders and number of files")
@@ -525,6 +537,7 @@ class Probe:
         """Release everything. Without stopstream the camera keeps the remote
         session until it is switched off and on."""
         if self.cam.connected:
+            self.restore_slot()     # after an aborted run
             self.cam.stop_stream()
         if self.subscription:
             url, sid = self.subscription
@@ -556,6 +569,7 @@ class Probe:
                 self.step_sizes(items)
             else:
                 self.step_download(items)
+            self.restore_slot()     # while the camera is still in playback
             if self.step_back_to_rec():
                 self.step_state_and_stream()
             return 0

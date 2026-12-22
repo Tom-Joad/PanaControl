@@ -331,7 +331,8 @@ class AppProbe(Probe):
                   wait: float) -> None:
         on = lambda s: s.get("rec") == "on"          # noqa: E731
         off = lambda s: s.get("rec") != "on"         # noqa: E731
-        if self.poll_state().get("cammode") != "rec" and not self.step_back_to_rec():
+        if self.poll_state().get("cammode") != "rec" and not (
+                self.nothing_records() and self.step_back_to_rec()):
             print("      not in record mode, skipped")
             return
         if start_by_command:
@@ -369,8 +370,18 @@ class AppProbe(Probe):
         print("\n[11] Recording 3: started on the camera, stopped by command")
         self.recording("started_on_camera", False, True, wait)
 
+    def nothing_records(self) -> bool:
+        """Is it safe to change the mode? playmode and recmode end a running
+        recording, so the camera has to say that there is none."""
+        if state_fields(self.raw(mode="getstate")).get("rec") == "off":
+            return True
+        print("      a recording may still be running, no change of mode: skipped")
+        return False
+
     def step_cards(self) -> None:
         print("\n[12] Both card slots in playback")
+        if not self.nothing_records():
+            return
         self._receiving = False
         self.call("stopstream", mode="stopstream")
         self.call("playmode", mode="camcmd", value="playmode")
@@ -451,7 +462,8 @@ class AppProbe(Probe):
             self.step_settings()
             self.step_recordings(wait)
             self.step_cards()
-            self.step_back_to_rec()
+            if self.nothing_records():
+                self.step_back_to_rec()
             offsets = dict(self._offsets)
             print(f"\n      JPEG offsets seen over the run: {offsets}")
             return 0

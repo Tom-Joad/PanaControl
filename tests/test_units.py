@@ -2826,3 +2826,38 @@ def test_the_size_check_asks_for_headers_around_4_gib(tmp_path, capsys):
     assert {"", "bytes=0-1023", "bytes=0-", f"bytes={(1 << 32) - 1024}-{(1 << 32) - 1}",
             f"bytes={1 << 32}-{(1 << 32) + 1023}", f"bytes={big - 1024}-{big - 1}"} == ranges
     assert ("HEAD", "/DO1.MP4", "") in seen
+
+
+def test_the_media_probe_puts_the_slot_back_once(tmp_path, monkeypatch):
+    from lumixremote import mediaprobe
+
+    monkeypatch.setattr(mediaprobe.time, "sleep", lambda _: None)
+    probe = mediaprobe.Probe("192.0.2.10", "t", 0, tmp_path, 10, 1, slot="sd1")
+    probe.cam.get_setting = lambda name: "sd2"
+    probe.watch_mode = lambda *a, **kw: "play"
+    sent = []
+    probe.raw = lambda **params: sent.append(params["value"]) or "ok"
+    probe.step_playmode()
+    probe.restore_slot()
+    probe.restore_slot()
+    assert sent == ["playmode", "sd1", "sd2"]
+
+
+@pytest.mark.parametrize("rec, sends", [("off", True), ("on", False), (None, False)])
+def test_the_app_probe_sends_no_playmode_unless_nothing_records(tmp_path, monkeypatch, rec, sends):
+    monkeypatch.setattr(appprobe.time, "sleep", lambda _: None)
+    probe = appprobe.AppProbe("192.0.2.10", "t", 0, tmp_path, 10, 1)
+    sent = []
+
+    def raw(**params):
+        if params.get("mode") == "getstate":
+            state = f"<state><rec>{rec}</rec><cammode>play</cammode></state>" if rec else ""
+            return f"<camrply><result>ok</result>{state}</camrply>"
+        sent.append(params.get("value") or params["mode"])
+        return "<camrply><result>ok</result></camrply>"
+
+    probe.raw = raw
+    probe.watch = lambda *a, **kw: True
+    probe.browse = lambda *a: None
+    probe.step_cards()
+    assert ("playmode" in sent) is sends

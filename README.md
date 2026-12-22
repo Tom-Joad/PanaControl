@@ -449,7 +449,7 @@ contain the camera's identifiers and stay out of the repository.
 | `--download-mb 32` | megabytes to fetch per sample file at most |
 | `--sizes` | instead of the samples: how the camera answers for clips of every size (reply headers of HEAD, GET and `Range` at the start, around 4 GiB and at the end; no file contents) |
 | `--sizes-max 16` | clips to check with `--sizes` at most, spread over all sizes |
-| `--slot sd1` | card slot to list (default: the current one) |
+| `--slot sd1` | card slot to list (default: the current one); the slot that was active is put back at the end |
 
 ### Test of live view, recording and settings
 
