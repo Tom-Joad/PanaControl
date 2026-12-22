@@ -914,12 +914,14 @@ class Controller:
             # Waits for a start that is under way: its answer decides.
             if self._recording() or self._rec_wanted:
                 raise LumixError("A recording is running: stop it before opening the cards")
+            if not self._media:
+                # Not when they are open already (a second browser, a run for
+                # a script): listing has changed the active slot by then.
+                slot = self._state.raw.get("current_sd", "")
+                # An SSD in use is listed as the first slot and can't be
+                # selected by its own name (protocol.md): nothing to put back.
+                self._media_slot = "" if slot == "ssd" else slot
             self._media = True
-        with self._lock:
-            slot = self._state.raw.get("current_sd", "")
-            # An SSD in use is listed as the first slot and can't be selected
-            # by its own name (protocol.md): nothing to put back for it.
-            self._media_slot = "" if slot == "ssd" else slot
         self._last_playmode = 0.0
         self._last_poll = 0.0
         log.info("media_opened")

@@ -1738,6 +1738,20 @@ def test_a_recording_started_on_the_camera_closes_the_cards(viewer):
     assert "playmode" not in camera.calls
 
 
+def test_the_first_slot_is_put_back_when_the_cards_were_opened_twice(viewer):
+    controller, camera, _ = viewer
+    active = {"current_sd": "sd2"}
+    camera.get_setting = lambda name: active.get(name, "")
+    camera.set_setting = active.__setitem__
+    controller._state = CameraState(raw={"current_sd": "sd2"})
+    controller.media_open()
+    active["current_sd"] = "sd1"            # the listing went on to the other card
+    controller._state = CameraState(raw={"current_sd": "sd1"})
+    controller.media_open()
+    controller.media_close()
+    assert active["current_sd"] == "sd2"
+
+
 @pytest.mark.parametrize("lost, attempts", [(True, 2), (False, 1)])
 def test_recmode_is_sent_again_only_when_it_got_no_answer(viewer, lost, attempts):
     from lumixremote.camera import NotReachable
