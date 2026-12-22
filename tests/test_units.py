@@ -870,6 +870,17 @@ def test_invalid_settings_are_logged_as_config_invalid(monkeypatch, tmp_path, ca
     assert "config_invalid" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("value, used", [("", "INFO"), ("verbose", "INFO"), ("debug", "DEBUG")])
+def test_an_unusable_log_level_does_not_stop_the_start(monkeypatch, tmp_path, value, used):
+    levels = []
+    monkeypatch.setattr(appmod.logging_setup, "configure", levels.append)
+    monkeypatch.setenv("LUMIX_CONFIG", str(tmp_path / "missing.toml"))
+    monkeypatch.delenv("LUMIX_CAMERA_IP", raising=False)
+    monkeypatch.setenv("LUMIX_LOG_LEVEL", value)
+    assert appmod.main() == 1       # ends at the missing address, not before
+    assert levels == [used]
+
+
 def test_variables_that_replace_a_value_of_the_file_are_named(monkeypatch, tmp_path):
     for name in ("LUMIX_WEB_HOST", "LUMIX_STREAM_PORT", "LUMIX_EVENT_PORT"):
         monkeypatch.delenv(name, raising=False)

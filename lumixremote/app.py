@@ -1735,7 +1735,10 @@ def main() -> int:
     # address of a name that has an IPv4 one; see dns.py.
     dns.install()
 
-    level = os.environ.get("LUMIX_LOG_LEVEL", "INFO").upper()
+    # Empty or unknown (a slip in a template's field) must not keep the app
+    # from starting.
+    asked = os.environ.get("LUMIX_LOG_LEVEL", "").strip().upper()
+    level = asked if asked in logging.getLevelNamesMapping() else "INFO"
     logging_setup.configure(level)
     # httpx logs every single request at INFO. During the registration those
     # are dozens of identical lines that bury the camera's actual reply. Only
@@ -1755,6 +1758,8 @@ def main() -> int:
         "web": f"http://{cfg.web_host}:{cfg.web_port}", "log_level": level,
         "download_dir": cfg.download_dir or "-", "event_port": cfg.event_port,
     })
+    if asked and asked != level:
+        log.warning("log_level_unknown", extra={"value": asked, "used": level})
     if cfg.overridden:
         # The image sets some of these itself, so whoever mounts a
         # config.toml doesn't see why its value has no effect.
