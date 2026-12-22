@@ -1415,6 +1415,9 @@ class FakeSession:
     def select_slot(self, slot):
         self.selected = getattr(self, "selected", []) + [slot]
 
+    def active_slot(self):
+        return self.selected[-1]
+
 
 CLIP = bytes(range(256)) * 40          # 10240 bytes
 
@@ -2034,6 +2037,28 @@ def test_both_card_slots_are_listed_and_the_right_one_is_active_for_a_download(c
     _wait(lambda: manager.snapshot()["items"][0]["state"] == "done")
     # The listing ended on sd1, so the download had to switch back first.
     assert "sd2" in session.selected[2:]
+
+
+def test_a_slot_changed_behind_the_downloader_is_set_again(card, tmp_path, monkeypatch):
+    monkeypatch.setattr(mediamod.MediaManager, "SLOT_SETTLE", 0.0)
+    session = FakeSession()
+    session.slots = ["sd1"]
+    manager = card(FakeCard(), session)
+    _wait(lambda: manager.snapshot()["listed"])
+    session.selected.append("sd2")          # the camera changed it by itself
+    manager.enqueue(None)
+    _wait(lambda: _item(manager)["state"] == "done")
+    assert session.selected == ["sd1", "sd2", "sd1"]
+
+
+def test_the_active_slot_is_unknown_when_the_camera_refuses_to_name_it(viewer):
+    controller, camera, _ = viewer
+
+    def refuse(name):
+        raise LumixError("no", reply="err_critical")
+
+    camera.get_setting = refuse
+    assert controller.active_slot() == ""
 
 
 def test_settings_of_the_bar_are_validated_set_and_read_back(viewer):

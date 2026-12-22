@@ -449,6 +449,7 @@ class Session(Protocol):
     def content_count(self) -> int: ...
     def card_slots(self) -> list[str]: ...
     def select_slot(self, slot: str) -> None: ...
+    def active_slot(self) -> str: ...
 
 
 class NoSpace(LumixError):
@@ -993,9 +994,11 @@ class MediaManager:
         except OSError:
             return False
 
-    def _use_slot(self, slot: str) -> None:
-        """Make the card slot active that the next requests refer to."""
-        if not slot or slot == self._slot:
+    def _use_slot(self, slot: str, ask: bool = False) -> None:
+        """Make the card slot active that the next requests refer to. With
+        `ask` the camera is asked first instead of trusting what was set last."""
+        if not slot or (slot == self._slot
+                        and (not ask or self.session.active_slot() == slot)):
             return
         with self._cond:
             if self._gone_locked():
@@ -1101,7 +1104,11 @@ class MediaManager:
                     f"not enough space in the download folder for {file.name}")
             try:
                 try:
-                    self._use_slot(item.slot)
+                    # Both cards may hold a file under the same address, and
+                    # the slot can change without this thread (a button on the
+                    # camera, a new registration): the wrong clip would be
+                    # saved under the right name.
+                    self._use_slot(item.slot, ask=True)
                 except LumixError as exc:
                     # The session may just be coming back after a dropout;
                     # that is an interruption, not the end of the download.

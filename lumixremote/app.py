@@ -1206,6 +1206,14 @@ class Controller:
         """Make a slot the one that listing and downloads refer to."""
         self.camera.set_setting("current_sd", slot)
 
+    def active_slot(self) -> str:
+        """The slot the camera has active now; empty when it doesn't say."""
+        try:
+            return self.camera.get_setting("current_sd")
+        except LumixError as exc:
+            if exc.reply:
+                return ""       # it refuses the question, the session is fine
+            raise
 
     # ------------------------------------------------------------------ #
 
