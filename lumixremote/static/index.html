@@ -641,6 +641,7 @@ const stage = el("stage");
 const view  = el("view");
 
 let lastStatus = null;
+let appGone = false;
 let flashTimer = null;
 
 /* ---- Live view ----------------------------------------------------- */
@@ -678,8 +679,15 @@ async function poll() {
     if (!r.ok) throw new Error("HTTP " + r.status);
     s = await r.json();
   } catch (err) {
+    appGone = true;
     render(null, String(err && err.message || err));
     return;
+  }
+  if (appGone) {
+    // The app was restarted. A browser may take the end of the old stream for
+    // its regular end and keep the last picture, without an error event.
+    appGone = false;
+    openStream();
   }
   render(s, "");
 }
