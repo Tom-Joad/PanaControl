@@ -602,6 +602,7 @@ guide, `docs/unraid.md`).
 Unversioned development: protocol layer, live view, autofocus, recording,
 ISO, the container and the Unraid template.
 
+[3.10.0]: https://github.com/Tom-Joad/PanaControl/compare/v3.9.6...v3.10.0
 [3.9.6]: https://github.com/Tom-Joad/PanaControl/compare/v3.9.5...v3.9.6
 [3.9.5]: https://github.com/Tom-Joad/PanaControl/compare/v3.9.4...v3.9.5
 [3.9.4]: https://github.com/Tom-Joad/PanaControl/compare/v3.9.3...v3.9.4
