@@ -1635,6 +1635,24 @@ def test_another_file_of_the_same_name_is_not_overwritten(card, tmp_path):
     assert (tmp_path / "P1000001-2.MOV").read_bytes() == CLIP
 
 
+def test_a_file_saved_under_a_number_counts_as_saved(card, tmp_path):
+    (tmp_path / "P1000001.MOV").write_bytes(b"an older clip with the same number")
+    (tmp_path / "P1000001-2.MOV").write_bytes(b"and another one")
+    (tmp_path / "P1000001-3.MOV").write_bytes(CLIP)
+    fake = FakeCard()
+    manager = card(fake)
+    _wait(lambda: manager.snapshot()["listed"])
+    assert _item(manager)["state"] == "done"
+
+    # Also when the clip that had the name first was moved away.
+    (tmp_path / "P1000001.MOV").unlink()
+    (tmp_path / "P1000001-3.MOV").rename(tmp_path / "P1000001-2.MOV")
+    manager.refresh()
+    time.sleep(0.2)
+    _wait(lambda: _item(manager)["state"] == "done")
+    assert manager.enqueue(None) == 0 and fake.ranges == []
+
+
 def test_closing_the_view_stops_the_download_and_keeps_the_part(card, tmp_path, monkeypatch):
     session = FakeSession()
     fake = FakeCard(cut_after=2000)

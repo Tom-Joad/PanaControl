@@ -998,11 +998,28 @@ class MediaManager:
         the same size); the length makes a mix-up unlikely."""
         return [(f.name, f.size, item.duration) for f in item.files]
 
+    def _saved_as(self, file: MediaFile) -> tuple[pathlib.Path | None, pathlib.Path]:
+        """(where the file is saved whole already, the name a new copy gets).
+
+        A different file of the same name is kept and the new one gets a
+        number, so all the numbers in use are looked through."""
+        stem, dot, ext = file.name.rpartition(".")
+        free: pathlib.Path | None = None
+        for n in range(1, 1000):
+            name = file.name if n == 1 else f"{stem}-{n}.{ext}" if dot else f"{file.name}-{n}"
+            path = self.folder / name
+            try:
+                if path.stat().st_size == file.size and file.size:
+                    return path, path
+            except OSError:
+                free = free or path
+                # The first name alone may be free again: moved away.
+                if n > 1:
+                    break
+        return None, free or self.folder / file.name
+
     def _present(self, file: MediaFile) -> bool:
-        try:
-            return file.size > 0 and (self.folder / file.name).stat().st_size == file.size
-        except OSError:
-            return False
+        return file.size > 0 and self._saved_as(file)[0] is not None
 
     def _use_slot(self, slot: str, ask: bool = False) -> None:
         """Make the card slot active that the next requests refer to. With
@@ -1078,23 +1095,13 @@ class MediaManager:
                     self._cancel_locked()
             log.warning("media_download_failed", extra={"file": item.name, "error": str(exc)})
 
-    def _target(self, file: MediaFile) -> pathlib.Path:
-        """Where the file goes. A different file of the same name is kept."""
-        target = self.folder / file.name
-        if target.exists() and target.stat().st_size != file.size:
-            stem, dot, ext = file.name.rpartition(".")
-            for n in range(2, 1000):
-                other = self.folder / (f"{stem}-{n}.{ext}" if dot else f"{file.name}-{n}")
-                if not other.exists() or other.stat().st_size == file.size:
-                    return other
-        return target
 
     def _download_file(self, item: MediaItem, file: MediaFile, base: int) -> None:
         problem = folder_problem(self.folder)
         if problem:
             raise LumixError(problem)
-        target = self._target(file)
-        if target.exists() and file.size and target.stat().st_size == file.size:
+        saved, target = self._saved_as(file)
+        if saved:
             self._progress(item, base + file.size)
             return
         part = target.with_name(f"{target.name}.{file.size}.part")
