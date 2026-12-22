@@ -5,6 +5,16 @@ All notable changes to this project are listed here. Versions follow
 upgrading (a renamed or removed setting, a changed network or volume setup)
 only comes with a new major version.
 
+## [3.9.6] - 2026-12-22
+
+### Changed
+- Updated dependencies:
+  - fastapi from 0.165.2 to 0.168.0
+  - uvicorn from 0.55.0 to 0.56.0
+  - idna from 3.21 to 3.22
+  - httpx2 from 2.18.0 to 2.18.1
+  - linuxserver/baseimage-alpine from `9cf9f19` to `3f24289`
+
 ## [3.9.5] - 2026-12-18
 
 ### Security
@@ -537,6 +547,7 @@ guide, `docs/unraid.md`).
 Unversioned development: protocol layer, live view, autofocus, recording,
 ISO, the container and the Unraid template.
 
+[3.9.6]: https://github.com/Tom-Joad/PanaControl/compare/v3.9.5...v3.9.6
 [3.9.5]: https://github.com/Tom-Joad/PanaControl/compare/v3.9.4...v3.9.5
 [3.9.4]: https://github.com/Tom-Joad/PanaControl/compare/v3.9.3...v3.9.4
 [3.9.3]: https://github.com/Tom-Joad/PanaControl/compare/v3.9.2...v3.9.3
