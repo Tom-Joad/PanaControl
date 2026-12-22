@@ -83,6 +83,24 @@ refused 'refusing to run as root' -e PUID=0 -e LUMIX_CAMERA_IP="$CAMERA"
 echo "== PUID must be numeric"
 refused 'PUID and PGID must be numeric' -e PUID=abc -e LUMIX_CAMERA_IP="$CAMERA"
 
+echo "== a wrong setting stops the container instead of restarting the app"
+refused 'LUMIX_WEB_PORT must be a port number' -e PUID="$PUID" -e PGID="$PGID" \
+    -e LUMIX_CAMERA_IP="$CAMERA" -e LUMIX_WEB_PORT=abc
+
+echo "== a mounted config.toml is enough"
+CONFIG=$(mktemp)
+printf '[camera]\nip = "%s"\n[web]\nport = 9000\n' "$CAMERA" >"$CONFIG"
+chmod 644 "$CONFIG"
+docker run -d --name "$NAME" "${HARDENING[@]}" -e PUID="$PUID" -e PGID="$PGID" \
+    -v "$CONFIG":/app/config.toml:ro "$IMAGE" >/dev/null
+wait_healthy
+in_log "\"camera\":\"$CAMERA\"" || fail "the address from config.toml is not used"
+in_log '"event":"config_overridden_by_environment".*LUMIX_WEB_PORT' \
+    || fail "the log does not say that LUMIX_WEB_PORT replaces the port of the file"
+docker stop -t 30 "$NAME" >/dev/null
+docker rm -f "$NAME" >/dev/null
+rm -f "$CONFIG"
+
 echo "== start"
 docker run -d --name "$NAME" "${HARDENING[@]}" -e PUID="$PUID" -e PGID="$PGID" \
     -e TZ=Europe/Berlin -e LUMIX_CAMERA_IP="$CAMERA" "$IMAGE" >/dev/null

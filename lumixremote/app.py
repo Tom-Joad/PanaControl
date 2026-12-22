@@ -23,6 +23,8 @@ import ipaddress
 import logging
 import os
 import pathlib
+import signal
+import sys
 import threading
 import time
 import tomllib
@@ -82,10 +84,12 @@ class Config:
     # Address the camera reports to, when it is not this machine's own
     # (Docker with port mapping: the host's address).
     event_host: str = ""
+    # Variables that replaced a different value from the configuration file.
+    overridden: tuple[str, ...] = ()
 
     @classmethod
     def load(cls, path: pathlib.Path | None = None) -> "Config":
-        path = path or pathlib.Path(os.environ.get("LUMIX_CONFIG", "config.toml"))
+        path = path or pathlib.Path(os.environ.get("LUMIX_CONFIG") or "config.toml")
         data: dict = {}
         if path.exists():
             try:
@@ -106,16 +110,23 @@ class Config:
             return value
 
         camera, stream, web = section("camera"), section("stream"), section("web")
-        media = section("media")
+        media, events = section("media"), section("events")
+        overridden: list[str] = []
+
+        def note_override(env: str, table: dict, key: str) -> None:
+            if env in os.environ and key in table and os.environ[env] != str(table[key]):
+                overridden.append(env)
 
         def text(env: str, table: dict, key: str, default: str) -> str:
+            note_override(env, table, key)
             value = os.environ.get(env, table.get(key, default))
             if not isinstance(value, str):
                 raise SystemExit(f"{env} / {key} must be text, got {value!r}")
             return value
 
-        def port(env: str, value: object, allow_zero: bool = False) -> int:
-            raw = os.environ.get(env, value)
+        def port(env: str, table: dict, default: int, allow_zero: bool = False) -> int:
+            note_override(env, table, "port")
+            raw = os.environ.get(env, table.get("port", default))
             try:
                 number = int(raw) if not isinstance(raw, bool) else -1
             except (TypeError, ValueError):
@@ -142,15 +153,15 @@ class Config:
         cfg = cls(
             camera_ip=text("LUMIX_CAMERA_IP", camera, "ip", "").strip(),
             device_name=text("LUMIX_DEVICE_NAME", camera, "device_name", "lumix-remote"),
-            stream_port=port("LUMIX_STREAM_PORT", stream.get("port", 49199)),
+            stream_port=port("LUMIX_STREAM_PORT", stream, 49199),
             web_host=text("LUMIX_WEB_HOST", web, "host", "127.0.0.1"),
-            web_port=port("LUMIX_WEB_PORT", web.get("port", 8080)),
+            web_port=port("LUMIX_WEB_PORT", web, 8080),
             allowed_hosts=allowed_hosts,
             download_dir=text("LUMIX_DOWNLOAD_DIR", media, "download_dir", "").strip(),
-            event_port=port("LUMIX_EVENT_PORT", section("events").get("port", 49198),
-                            allow_zero=True),
-            event_host=text("LUMIX_EVENT_HOST", section("events"), "host", "").strip(),
+            event_port=port("LUMIX_EVENT_PORT", events, 49198, allow_zero=True),
+            event_host=text("LUMIX_EVENT_HOST", events, "host", "").strip(),
         )
+        cfg.overridden = tuple(overridden)
         if not cfg.camera_ip:
             raise SystemExit(
                 "No camera address configured. Either copy config.example.toml "
@@ -202,7 +213,7 @@ def lens_anchor(lens_reply: str) -> bytes | None:
                 values.append(int(part.split("/")[0]))
             except ValueError:
                 return None
-    if len(values) < 2:
+    if len(values) < 2 or not all(0 <= v <= 0xFFFF for v in values[:2]):
         return None
     return (values[0].to_bytes(2, "big") + b"\x01\x00"
             + values[1].to_bytes(2, "big") + b"\x01\x00")
@@ -262,7 +273,7 @@ def focus_from_reply(reply: str) -> dict | None:
     scale.sort()
     distance = None
     for (p0, d0), (p1, d1) in zip(scale, scale[1:]):
-        if p0 <= position <= p1:
+        if p0 < p1 and p0 <= position <= p1:
             # Distances halve from mark to mark, so interpolate in the log.
             share = (position - p0) / (p1 - p0)
             distance = round(d0 * (d1 / d0) ** share)
@@ -286,7 +297,7 @@ class Controller:
     RETRY_DELAY = 5.0       # wait after a failed connection attempt
     CHURN_WINDOW = 45.0     # sessions held this briefly count as a dispute
     CHURN_ALARM = 2         # warn after this many in a row
-    BAD_REPLY_LIMIT = 3     # unreadable replies in a row before the session is dropped
+    BAD_REPLY_LIMIT = 3     # unreadable or busy replies in a row before the session is dropped
     RETRY_MAX = 60.0        # upper limit of the growing wait
     # Minimum gap between two startstream calls, and the grace period after
     # the first. Measured on the device: a second call three seconds after the
@@ -326,6 +337,12 @@ class Controller:
     # for recmode; if no drop comes, it goes ahead after this long in 'rec'.
     RESUME_NO_DROP = 20.0
 
+    # After an acknowledged stop the camera is still busy ending the recording:
+    # its 'done' event came about 1.5 s after the command. How long 'rec' stays
+    # 'on' is unmeasured, so for this long an 'on' is taken for the recording
+    # that was just stopped.
+    STOP_GRACE = 5.0
+
     # Why a recording ended, as the camera reports it in an event. 'done' is
     # the answer to a stop by command and needs no words.
     REC_END_REASONS = {
@@ -344,18 +361,25 @@ class Controller:
     # names the angles it offers, which it doesn't for shutter speeds.
     BAR_SETTINGS = ("iso", "shtrspeed_angle", "whitebalance", "exposure")
 
+    # Gap between two attempts to read the menu or the lens again, and how
+    # often per registration the menu is asked for, which is large.
+    READ_AGAIN = 60.0
+    MENU_TRIES = 5
+
     # The media view needs playback. Gap between two playmode attempts.
     PLAYMODE_RETRY = 8.0
 
     def __init__(self, cfg: Config):
         self.cfg = cfg
+        self._stop = threading.Event()
         self.camera = Camera(cfg.camera_ip, device_name=cfg.device_name,
-                             timeout=CAMERA_TIMEOUT)
+                             timeout=CAMERA_TIMEOUT, stop=self._stop)
         self.stream = LiveStream(port=cfg.stream_port, source=cfg.camera_ip)
 
         self._lock = threading.Lock()
-        self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._release_lock = threading.Lock()
+        self._released = False
 
         self._state = CameraState()
         self._status = "connecting"
@@ -367,9 +391,11 @@ class Controller:
         self._streaming = False
         self._recmode_tried = False
         self._recmode_error = ""
+        self._recmode_at: float | None = None   # when it was last sent
         self._kick_suppressed = False
         self._registered_at = 0.0
         self._churn = 0
+        self._refused = 0       # registrations refused in a row
         self._unreachable_since: float | None = None
         # When the camera last answered a state poll; None until the first.
         self._last_seen: float | None = None
@@ -389,6 +415,15 @@ class Controller:
         # Counts stops through the app, so a poll that started before a stop
         # can't bring the ended recording back.
         self._stop_seq = 0
+        # When the camera acknowledged the last stop, see STOP_GRACE.
+        self._stopped_at: float | None = None
+        # Neither playmode nor recmode may reach a camera that records. A
+        # start through the app is only known to be a recording once the
+        # camera has answered it, so the lock is held over the start, over
+        # opening the cards and over every change of mode; the counter tells
+        # a change of mode that the state it was decided on is out of date.
+        self._mode_lock = threading.Lock()
+        self._start_seq = 0
         self._rec_mode_since: float | None = None
         self._rec_off_since: float | None = None
         self._rec_dropped = False
@@ -404,6 +439,10 @@ class Controller:
         # The card slot that was active when the media view was opened.
         self._media_slot = ""
         self._lens_anchor = b""
+        # When the lens and the menu were last asked for, see _catch_up.
+        self._lens_read_at: float | None = None
+        self._menu_read_at: float | None = None
+        self._menu_tries = 0
         # The last end of a recording that was not asked for here, for the
         # interface: {"code", "text", "at"}; None after the next start.
         self._rec_end: dict | None = None
@@ -456,8 +495,15 @@ class Controller:
 
         Without `stopstream` the camera keeps the remote session occupied and
         answers every later command with err_busy until it is power cycled.
+        Called a second time, it waits for the first call and does nothing.
         """
         self._stop.set()
+        with self._release_lock:
+            if not self._released:
+                self._release()
+                self._released = True
+
+    def _release(self) -> None:
         if self._thread:
             self._thread.join(timeout=3.0)
         # A session marked as lost is released too. Seen on the device: after
@@ -491,6 +537,13 @@ class Controller:
             except BadReply as exc:
                 self._garbled(exc)
             except LumixError as exc:
+                if self._stop.is_set():
+                    return
+                if exc.reply == "err_busy" and self.camera.connected:
+                    # "Busy right now" at first (protocol.md); only when it
+                    # goes on, the session is given up.
+                    self._garbled(exc)
+                    continue
                 # The camera answered and refused. That is different; only a
                 # fresh attempt helps.
                 self._fail(exc)
@@ -502,10 +555,11 @@ class Controller:
                 log.exception("keeper_error")
                 self._stop.wait(self.RETRY_DELAY)
 
-    def _garbled(self, exc: BadReply) -> None:
-        """A reply that could not be read: tolerated a few times in a row.
+    def _garbled(self, exc: LumixError) -> None:
+        """A reply that could not be read, or err_busy: tolerated a few times
+        in a row.
 
-        One broken reply says nothing about the session, and dropping it
+        One such reply says nothing about the session, and dropping it
         would end a running recording with the re-registration. Only a
         repeated one counts as a loss. Without a session, it is an ordinary
         failed attempt.
@@ -517,7 +571,7 @@ class Controller:
             self._fail(exc)
             self._stop.wait(self._backoff())
             return
-        log.warning("reply_unreadable", extra={
+        log.warning("state_query_busy" if exc.reply else "reply_unreadable", extra={
             "count": self._bad_replies, "error": str(exc)})
         self._stop.wait(self.TICK)
 
@@ -548,8 +602,10 @@ class Controller:
         self._stop.wait(self.TICK)
 
     def _backoff(self) -> float:
-        """Wait before the next attempt; grows with repeated losses."""
-        return min(self.RETRY_DELAY * (2 ** self._churn), self.RETRY_MAX)
+        """Wait before the next attempt; grows with repeated losses and with
+        every further registration the camera refuses."""
+        steps = self._churn + max(self._refused - 1, 0)
+        return min(self.RETRY_DELAY * (2 ** min(steps, 10)), self.RETRY_MAX)
 
     def _establish(self) -> None:
         """Register only. Whether frames may flow is decided by _maintain."""
@@ -560,9 +616,12 @@ class Controller:
         # connect() waits for the confirmation on the camera's display. On
         # first contact that can take a while, afterwards it goes through.
         self.camera.connect()
+        if self._stop.is_set():
+            return      # stop() sends stopstream for the session just granted
         self._streaming = False
         self._registered_at = time.monotonic()
         self._connected_at = self._registered_at
+        self._refused = 0
         self._rec_mode_since = None
         self._rec_off_since = None
         self._rec_dropped = False
@@ -611,6 +670,7 @@ class Controller:
         last_recmode = 0.0
 
         while time.monotonic() < deadline and not self._stop.is_set():
+            start_seq = self._start_seq
             state = self.camera.get_state()
             self._last_seen = time.monotonic()
             mode = state.raw.get("cammode", "rec")
@@ -635,8 +695,8 @@ class Controller:
                 if now - last_recmode >= self.SETTLE_RETRY:
                     last_recmode = now
                     try:
-                        self.camera.set_rec_mode()
-                        log.info("recmode_sent", extra={"cammode": mode})
+                        if self._change_mode(self.camera.set_rec_mode, start_seq):
+                            log.info("recmode_sent", extra={"cammode": mode})
                     except LumixError as exc:
                         # err_critical here only means "already in record mode"
                         log.info("recmode_refused", extra={"error": str(exc)})
@@ -657,6 +717,11 @@ class Controller:
                 self._lens_anchor = lens_anchor(self.camera.get_info("lens")) or b""
             except LumixError as exc:
                 log.info("lens_unreadable", extra={"error": str(exc)})
+        self._read_menu()
+        self._menu_tries = 0
+
+    def _read_menu(self) -> None:
+        self._menu_read_at = time.monotonic()
         if not self._setting_values.get("iso"):
             # allmenu is about 380 KB and doesn't change, so a reconnect
             # doesn't pull it over the WLAN again every time.
@@ -669,6 +734,25 @@ class Controller:
                 log.info("iso_values", extra={"count": len(self._setting_values.get("iso", []))})
             except LumixError as exc:
                 log.info("menu_unreadable", extra={"error": str(exc)})
+
+    def _catch_up(self) -> None:
+        """Read again what failed or changed since the registration. Only
+        while nothing records: allmenu keeps the camera busy for a while."""
+        now = time.monotonic()
+        if (self._menu_read_at is not None and not self._setting_values.get("iso")
+                and self._menu_tries < self.MENU_TRIES
+                and now - self._menu_read_at >= self.READ_AGAIN):
+            self._menu_tries += 1
+            self._read_menu()
+        # The lens limits are not in the header any more: another lens.
+        header = self.stream.latest_header
+        if (header and not aperture_from_header(header, self._lens_anchor)
+                and (self._lens_read_at is None or now - self._lens_read_at >= self.READ_AGAIN)):
+            self._lens_read_at = now
+            try:
+                self._lens_anchor = lens_anchor(self.camera.get_info("lens")) or b""
+            except LumixError as exc:
+                log.info("lens_unreadable", extra={"error": str(exc)})
 
     def _maintain(self) -> None:
         now = time.monotonic()
@@ -731,9 +815,19 @@ class Controller:
         with self._lock:
             return self._state.recording
 
+    def _change_mode(self, command: Callable[[], None], start_seq: int) -> bool:
+        """Send recmode or playmode, unless a recording was started through
+        the app since the state was read that the change is based on."""
+        with self._mode_lock:
+            if start_seq != self._start_seq:
+                self._last_poll = 0.0   # look again before anything is changed
+                return False
+            command()
+            return True
+
     def _read_state(self) -> None:
         """Poll the camera and decide whether it can stream at all."""
-        stop_seq = self._stop_seq
+        stop_seq, start_seq = self._stop_seq, self._start_seq
         state = self.camera.get_state()
         # It answered, so a running dropout is over.
         self._unreachable_since = None
@@ -744,7 +838,10 @@ class Controller:
         self._set(state=state, cammode=mode)
         # A reply to a poll sent before a stop through the app may still say
         # 'rec=on'; it must not make the ended recording wanted again.
-        stale = stop_seq != self._stop_seq
+        # The same goes for one sent right after it, see STOP_GRACE.
+        stale = stop_seq != self._stop_seq or (
+            self._stopped_at is not None
+            and self._last_seen - self._stopped_at < self.STOP_GRACE)
         self._follow_recording(state.recording and not stale, mode)
 
         if self._media and state.recording:
@@ -752,13 +849,16 @@ class Controller:
             log.info("media_closed_recording")
             self._media = False
         if self._media:
-            self._hold_playback(mode)
+            self._hold_playback(mode, start_seq)
             return
 
         if mode == "rec":
             self._recmode_tried = False
+            self._recmode_at = None
             self._recmode_error = ""
             self._read_settings(state.recording)
+            if not state.recording:
+                self._catch_up()
             self._set(status="online", error="")
             return
 
@@ -772,13 +872,19 @@ class Controller:
                             "records")
             return
 
-        if not self._recmode_tried:
+        now = time.monotonic()
+        if not self._recmode_tried and (
+                self._recmode_at is None or now - self._recmode_at >= self.SETTLE_RETRY):
             # Try once, then leave it: on the DC-GH6 with firmware 3.01,
             # recmode from playback is refused with err_critical, and retries
             # only drive it into err_busy.
             self._recmode_tried = True
+            self._recmode_at = now
             try:
-                self.camera.set_rec_mode()
+                if not self._change_mode(self.camera.set_rec_mode, start_seq):
+                    self._recmode_tried = False
+                    self._recmode_at = None
+                    return
                 # The change takes effect at once. Check right away instead
                 # of wasting a whole poll interval.
                 self._last_poll = 0.0
@@ -786,7 +892,11 @@ class Controller:
                 log.info("recmode_sent", extra={"cammode": mode})
             except LumixError as exc:
                 self._recmode_error = exc.reply
-                log.info("recmode_refused", extra={"error": str(exc)})
+                # Without an answer from the camera it was no refusal. It may
+                # have arrived all the same, so the next poll looks first.
+                self._recmode_tried = not isinstance(exc, (NotReachable, BadReply))
+                log.info("recmode_refused" if self._recmode_tried else "recmode_unanswered",
+                         extra={"error": str(exc)})
 
         reason = f"Camera is in '{mode}' instead of record mode"
         if self._recmode_error == "err_busy":
@@ -818,7 +928,7 @@ class Controller:
             with self._lock:
                 self._settings[name] = value
 
-    def _hold_playback(self, mode: str) -> None:
+    def _hold_playback(self, mode: str, start_seq: int) -> None:
         """Keep the camera in playback while the media view is open."""
         if mode == "play":
             self._set(status="media", error="")
@@ -832,7 +942,8 @@ class Controller:
             if self._streaming:
                 self.camera.stop_stream()
                 self._streaming = False
-            self.camera.set_play_mode()
+            if not self._change_mode(self.camera.set_play_mode, start_seq):
+                return
             self._last_poll = 0.0   # check right away
             log.info("playmode_sent", extra={"cammode": mode})
         except LumixError as exc:
@@ -847,14 +958,18 @@ class Controller:
         """Open the media view. Refused while a recording runs or is wanted."""
         if not self.camera.connected:
             raise LumixError("No connection to the camera")
-        if self._recording() or self._rec_wanted:
-            raise LumixError("A recording is running: stop it before opening the cards")
-        self._media = True
-        with self._lock:
-            slot = self._state.raw.get("current_sd", "")
-            # An SSD in use is listed as the first slot and can't be selected
-            # by its own name (protocol.md): nothing to put back for it.
-            self._media_slot = "" if slot == "ssd" else slot
+        with self._mode_lock:
+            # Waits for a start that is under way: its answer decides.
+            if self._recording() or self._rec_wanted:
+                raise LumixError("A recording is running: stop it before opening the cards")
+            if not self._media:
+                # Not when they are open already (a second browser, a run for
+                # a script): listing has changed the active slot by then.
+                slot = self._state.raw.get("current_sd", "")
+                # An SSD in use is listed as the first slot and can't be
+                # selected by its own name (protocol.md): nothing to put back.
+                self._media_slot = "" if slot == "ssd" else slot
+            self._media = True
         self._last_playmode = 0.0
         self._last_poll = 0.0
         log.info("media_opened")
@@ -873,6 +988,7 @@ class Controller:
                 log.info("slot_not_restored", extra={"error": str(exc)})
         self._media = False
         self._recmode_tried = False
+        self._recmode_at = None
         self._recmode_error = ""
         self._last_poll = 0.0
         log.info("media_closed")
@@ -914,6 +1030,10 @@ class Controller:
             self._rec_off_since = None
             if first_poll:
                 self._resume_armed = True
+            elif self._resumes:
+                # Started again after the registration, and it runs: ending
+                # from now on, it was stopped on purpose.
+                self._resume_armed = False
             return
         if not self._rec_wanted:
             return
@@ -967,12 +1087,15 @@ class Controller:
         self.camera.autofocus()
 
     def rec_start(self) -> None:
-        self._not_in_cards()
-        self.camera.rec_start()
-        with self._lock:
-            self._rec_end = None
-        self._rec_wanted = True
-        self._resume_armed = False
+        with self._mode_lock:
+            self._not_in_cards()
+            self._start_seq += 1
+            self._stopped_at = None
+            self.camera.rec_start()
+            with self._lock:
+                self._rec_end = None
+            self._rec_wanted = True
+            self._resume_armed = False
 
     def rec_stop(self) -> None:
         # Cleared first: a state poll between the stop and its reply must not
@@ -980,7 +1103,14 @@ class Controller:
         self._stop_seq += 1
         self._rec_wanted = False
         self._resume_armed = False
+        start_seq = self._start_seq
         self.camera.rec_stop()
+        # Refused, it raises, and the recording goes on as wanted. Once more
+        # here, for a poll that got in between and still said 'on'.
+        if start_seq == self._start_seq:
+            self._stopped_at = time.monotonic()
+            self._rec_wanted = False
+            self._resume_armed = False
 
     def _begin_stream(self) -> None:
         # The receiver must listen before the camera starts sending. The
@@ -1015,7 +1145,10 @@ class Controller:
         message says plainly what is happening.
         """
         held = time.monotonic() - self._registered_at if self._registered_at else 0.0
-        if self._registered_at and held < self.CHURN_WINDOW:
+        if self.camera.session_id is None:
+            # Nothing was held: the registration itself was refused.
+            self._refused += 1
+        elif self._registered_at and held < self.CHURN_WINDOW:
             self._churn += 1
         else:
             self._churn = 0
@@ -1117,6 +1250,14 @@ class Controller:
         """Make a slot the one that listing and downloads refer to."""
         self.camera.set_setting("current_sd", slot)
 
+    def active_slot(self) -> str:
+        """The slot the camera has active now; empty when it doesn't say."""
+        try:
+            return self.camera.get_setting("current_sd")
+        except LumixError as exc:
+            if exc.reply:
+                return ""       # it refuses the question, the session is fine
+            raise
 
     # ------------------------------------------------------------------ #
 
@@ -1594,13 +1735,11 @@ def main() -> int:
     # address of a name that has an IPv4 one; see dns.py.
     dns.install()
 
-    level = os.environ.get("LUMIX_LOG_LEVEL", "INFO").upper()
+    # Empty or unknown (a slip in a template's field) must not keep the app
+    # from starting.
+    asked = os.environ.get("LUMIX_LOG_LEVEL", "").strip().upper()
+    level = asked if asked in logging.getLevelNamesMapping() else "INFO"
     logging_setup.configure(level)
-    # httpx logs every single request at INFO. During the registration those
-    # are dozens of identical lines that bury the camera's actual reply. Only
-    # wanted at DEBUG.
-    if level != "DEBUG":
-        logging.getLogger("httpx").setLevel(logging.WARNING)
     try:
         cfg = Config.load()
     except SystemExit as exc:
@@ -1614,18 +1753,37 @@ def main() -> int:
         "web": f"http://{cfg.web_host}:{cfg.web_port}", "log_level": level,
         "download_dir": cfg.download_dir or "-", "event_port": cfg.event_port,
     })
-    # The MJPEG stream never ends by itself. Without a deadline, uvicorn would
-    # wait for every watching browser on shutdown, and a SIGKILL after that
-    # leaves the camera's remote session occupied.
-    uvicorn.run(
-        app,
-        host=cfg.web_host,
-        port=cfg.web_port,
-        log_level="warning",
-        # uvicorn's own lines go through the JSON handler too.
-        log_config=None,
-        timeout_graceful_shutdown=3,
-    )
+    if asked and asked != level:
+        log.warning("log_level_unknown", extra={"value": asked, "used": level})
+    if cfg.overridden:
+        # The image sets some of these itself, so whoever mounts a
+        # config.toml doesn't see why its value has no effect.
+        log.warning("config_overridden_by_environment",
+                    extra={"variables": ", ".join(cfg.overridden)})
+    # uvicorn repeats a signal after its own shutdown. By default SIGTERM ends
+    # the process on the spot, without the release below.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        # The MJPEG stream never ends by itself. Without a deadline, uvicorn
+        # would wait for every watching browser on shutdown, and a SIGKILL
+        # after that leaves the camera's remote session occupied.
+        uvicorn.run(
+            app,
+            host=cfg.web_host,
+            port=cfg.web_port,
+            log_level="warning",
+            # uvicorn's own lines go through the JSON handler too.
+            log_config=None,
+            timeout_graceful_shutdown=3,
+        )
+    finally:
+        # A second Ctrl+C makes uvicorn skip the lifespan's shutdown. From
+        # here on another signal must not cut the release short.
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        controller: Controller | None = getattr(app.state, "controller", None)
+        if controller:
+            controller.stop()
     return 0
 
 

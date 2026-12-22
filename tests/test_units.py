@@ -59,6 +59,11 @@ def test_aperture_is_empty_when_unclear():
     assert appmod.lens_anchor("ok") is None
 
 
+@pytest.mark.parametrize("limits", ["-1/256,925/256", "70000/256,925/256"])
+def test_lens_limits_out_of_range_give_no_aperture(limits):
+    assert appmod.lens_anchor(f"ok,{limits},0,0,lens") is None
+
+
 def test_iso_values_come_from_the_menu_without_duplicates():
     menu = """<menuset><item cmd_mode="setsetting" cmd_type="iso" cmd_value="auto"/>
         <item cmd_mode="setsetting" cmd_type="iso" cmd_value="200"/>
@@ -228,6 +233,42 @@ def test_log_lines_are_json_with_event_and_fields():
     assert line["level"] == "INFO" and line["event"] == "connected"
     assert line["model"] == "DC-GH6" and line["attempts"] == 1
     assert line["ts"][:2] == "20" and "T" in line["ts"]
+
+
+@pytest.mark.parametrize("module", ["app", "probe", "mediaprobe", "appprobe", "timeprobe"])
+def test_the_registration_values_stay_out_of_a_debug_log(monkeypatch, tmp_path, module):
+    import importlib
+    import logging
+
+    names = ("", "httpx", "httpcore")
+    root = logging.getLogger()
+    saved = root.handlers[:], [logging.getLogger(n).level for n in names]
+    root.handlers.clear()
+    for name in names[1:]:
+        logging.getLogger(name).setLevel(logging.NOTSET)
+    try:
+        if module == "app":
+            monkeypatch.setenv("LUMIX_LOG_LEVEL", "DEBUG")
+            monkeypatch.setenv("LUMIX_CONFIG", str(tmp_path / "missing.toml"))
+            monkeypatch.delenv("LUMIX_CAMERA_IP", raising=False)
+            assert appmod.main() == 1
+        else:
+            mod = importlib.import_module(f"lumixremote.{module}")
+
+            def started(*_, **__):
+                raise LumixError("logging is set up")
+
+            for name in ("run_probe", "Probe", "AppProbe", "TimeProbe"):
+                if name in vars(mod):
+                    monkeypatch.setattr(mod, name, started)
+            assert mod.main(["--ip", "192.0.2.10", "-v"]) == 1
+        assert root.level == logging.DEBUG
+        for name in names[1:]:
+            assert not logging.getLogger(name).isEnabledFor(logging.INFO)
+    finally:
+        root.handlers[:] = saved[0]
+        for name, level in zip(names, saved[1]):
+            logging.getLogger(name).setLevel(level)
 
 
 def test_an_exception_adds_only_its_last_line():
@@ -447,6 +488,29 @@ def test_resuming_gives_up_after_a_few_tries(keeper):
     assert poll(5, recording=False) == ["rec_start"] * appmod.Controller.RESUME_TRIES
 
 
+def test_a_resumed_recording_stopped_on_the_camera_stays_stopped(keeper):
+    controller, poll = keeper
+    poll(0.5, recording=True)
+    poll(5, recording=False, mode="play")
+    poll(1, recording=False)
+    assert poll(5, recording=False) == ["rec_start"]
+    poll(5, recording=True)             # it runs again
+    for _ in range(10):                 # stopped on the camera, within RESUME_WINDOW
+        assert poll(5, recording=False) == ["rec_start"]
+    assert controller._rec_wanted is False
+
+
+def test_a_resumed_recording_is_resumed_again_after_another_loss(keeper):
+    controller, poll = keeper
+    poll(0.5, recording=True)
+    poll(5, recording=False, mode="play")
+    poll(1, recording=False)
+    poll(5, recording=False)
+    poll(5, recording=True)
+    controller._fail(LumixError("session refused"))
+    assert controller._resume_armed is True
+
+
 def test_a_recording_started_after_the_registration_is_never_resumed(keeper):
     # Registration at 0 s, recording started in the app at 15 s, stopped on
     # the camera body at 50 s (the camera stays in 'rec').
@@ -546,6 +610,48 @@ def test_a_poll_in_flight_during_a_stop_does_not_undo_it(keeper):
     controller._read_state()
     poll(30, recording=False)
     assert camera.calls == ["rec_stop"]
+
+
+def test_a_poll_right_after_a_stop_does_not_undo_it(keeper):
+    # The camera acknowledged the stop, and the next poll still says 'on'.
+    controller, poll = keeper
+    camera = controller.camera = PollingCamera()
+    controller._first_poll = False
+    controller._resume_armed = False
+    camera.replies = [{"rec": "on"}, {"rec": "on"}, {"rec": "off"}]
+    controller._read_state()
+    controller.rec_stop()
+    poll.clock["now"] += 1
+    controller._read_state()
+    assert controller._rec_wanted is False
+    poll.clock["now"] += 5
+    controller._read_state()
+    assert controller._rec_end is None      # no "not through this app"
+
+
+def test_a_recording_still_running_long_after_a_stop_is_followed_again(keeper):
+    controller, poll = keeper
+    camera = controller.camera = PollingCamera()
+    controller.rec_stop()
+    poll.clock["now"] += controller.STOP_GRACE
+    camera.replies = [{"rec": "on"}]
+    controller._read_state()
+    assert controller._rec_wanted is True
+
+
+def test_a_refused_stop_leaves_the_recording_wanted(keeper):
+    controller, poll = keeper
+    camera = controller.camera = PollingCamera()
+
+    def refuse():
+        raise LumixError("refused", reply="err_busy")
+
+    camera.rec_stop = refuse
+    with pytest.raises(LumixError):
+        controller.rec_stop()
+    camera.replies = [{"rec": "on"}]
+    controller._read_state()
+    assert controller._rec_wanted is True
 
 
 def test_resume_timing_does_not_carry_over_to_a_new_registration(keeper):
@@ -800,6 +906,30 @@ def test_invalid_settings_are_logged_as_config_invalid(monkeypatch, tmp_path, ca
     assert "config_invalid" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("value, used", [("", "INFO"), ("verbose", "INFO"), ("debug", "DEBUG")])
+def test_an_unusable_log_level_does_not_stop_the_start(monkeypatch, tmp_path, value, used):
+    levels = []
+    monkeypatch.setattr(appmod.logging_setup, "configure", levels.append)
+    monkeypatch.setenv("LUMIX_CONFIG", str(tmp_path / "missing.toml"))
+    monkeypatch.delenv("LUMIX_CAMERA_IP", raising=False)
+    monkeypatch.setenv("LUMIX_LOG_LEVEL", value)
+    assert appmod.main() == 1       # ends at the missing address, not before
+    assert levels == [used]
+
+
+def test_variables_that_replace_a_value_of_the_file_are_named(monkeypatch, tmp_path):
+    for name in ("LUMIX_WEB_HOST", "LUMIX_STREAM_PORT", "LUMIX_EVENT_PORT"):
+        monkeypatch.delenv(name, raising=False)
+    path = tmp_path / "config.toml"
+    path.write_text('[camera]\nip = "192.0.2.10"\n[web]\nport = 9000\n[media]\ndownload_dir = "/clips"\n')
+    monkeypatch.setenv("LUMIX_CAMERA_IP", "192.0.2.10")     # the same value
+    monkeypatch.setenv("LUMIX_WEB_PORT", "8080")
+    monkeypatch.setenv("LUMIX_DOWNLOAD_DIR", "/downloads")
+    cfg = appmod.Config.load(path)
+    assert (cfg.web_port, cfg.download_dir) == (8080, "/downloads")
+    assert cfg.overridden == ("LUMIX_WEB_PORT", "LUMIX_DOWNLOAD_DIR")
+
+
 def test_valid_settings_still_load(monkeypatch, tmp_path):
     cfg = _load(monkeypatch, tmp_path, '[camera]\nip = "192.0.2.10"\n[web]\nhost = "0.0.0.0"')
     assert (cfg.camera_ip, cfg.web_host) == ("192.0.2.10", "0.0.0.0")
@@ -817,6 +947,23 @@ def test_an_occupied_stream_port_is_reported(caplog):
             stream.start()
     assert str(stream.port) in stream.error
     assert not stream.running
+
+
+def test_two_receivers_do_not_share_a_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.bind(("0.0.0.0", 0))
+        port = probe.getsockname()[1]
+    first, second = LiveStream(port=port), LiveStream(port=port)
+    first.start()
+    try:
+        with pytest.raises(OSError):
+            second.start()
+        assert "cannot listen" in second.error
+    finally:
+        first.stop()
+        second.stop()
+    second.start()      # free again at once
+    second.stop()
 
 
 def test_a_dying_receiver_says_so_and_can_start_again():
@@ -853,6 +1000,50 @@ def test_health_follows_the_receiver():
         assert client.head("/api/health").status_code == 503
     finally:
         del appmod.app.state.controller
+
+
+@pytest.mark.parametrize("host, url", [
+    ("", "http://127.0.0.1:8080/api/health"),
+    ("0.0.0.0", "http://127.0.0.1:8080/api/health"),
+    ("192.0.2.20", "http://192.0.2.20:8080/api/health"),
+    ("::", "http://[::1]:8080/api/health"),
+    ("2001:db8::1", "http://[2001:db8::1]:8080/api/health"),
+])
+def test_the_health_check_asks_where_the_interface_listens(host, url):
+    from lumixremote.healthcheck import health_url
+    assert health_url(host, "8080") == url
+
+
+def test_the_health_check_follows_the_answer(monkeypatch):
+    import http.server
+
+    from lumixremote import healthcheck
+
+    seen = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            seen.append((self.path, self.headers["Host"]))
+            self.send_response(status)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args): pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("LUMIX_WEB_HOST", "127.0.0.1")
+    monkeypatch.setenv("LUMIX_WEB_PORT", str(server.server_port))
+    try:
+        status = 200
+        assert healthcheck.main() == 0
+        status = 503
+        assert healthcheck.main() == 1
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert seen == [("/api/health", "localhost")] * 2
+    assert healthcheck.main() == 1      # nothing listens any more
 
 
 def test_health_is_not_ready_without_a_controller():
@@ -1023,6 +1214,43 @@ def test_one_unreadable_reply_does_not_cost_the_session(running_controller):
     assert controller.snapshot()["status"] == "online"
 
 
+def test_the_wait_grows_while_the_registration_is_refused():
+    controller = appmod.Controller(appmod.Config(camera_ip="192.0.2.10"))
+    controller.camera = ScriptCamera()
+    waits = []
+    for _ in range(6):
+        controller._fail(LumixError("refused"))
+        waits.append(controller._backoff())
+    assert waits == [5, 10, 20, 40, 60, 60]
+    # A refused registration is no dispute over the session.
+    assert "second instance" not in controller.snapshot()["error"]
+
+
+def test_a_dispute_over_the_session_keeps_its_wait_through_a_refusal():
+    controller = appmod.Controller(appmod.Config(camera_ip="192.0.2.10"))
+    controller.camera = ScriptCamera()
+    for _ in range(2):
+        controller.camera.session_id = "0123456789abcdef"
+        controller._registered_at = time.monotonic()
+        controller._fail(LumixError("lost"))
+    assert controller._backoff() == 20
+    controller._fail(LumixError("refused"))
+    assert controller._backoff() == 20
+
+
+def test_one_busy_reply_does_not_cost_the_session(running_controller):
+    ok = CameraState(raw={"cammode": "rec"})
+    controller = running_controller([ok] * 5 + [LumixError("busy", reply="err_busy")])
+    assert _until(lambda: controller.camera.polls > 10)
+    assert controller.camera.connects == 1
+
+
+def test_repeated_busy_replies_drop_the_session(running_controller):
+    ok = CameraState(raw={"cammode": "rec"})
+    controller = running_controller([ok] * 5 + [LumixError("busy", reply="err_busy")] * 3)
+    assert _until(lambda: controller.camera.connects == 2)
+
+
 def test_repeated_unreadable_replies_drop_the_session(running_controller):
     from lumixremote.camera import BadReply
     controller = running_controller()
@@ -1091,6 +1319,69 @@ def test_stop_without_any_session_sends_nothing():
     controller.stop()
     assert controller.camera.calls == []
     assert controller.camera.closed
+
+
+@pytest.mark.parametrize("granted_late", [False, True])
+def test_a_stop_during_the_registration_leaves_no_session_behind(monkeypatch, granted_late):
+    controller = appmod.Controller(appmod.Config(camera_ip="192.0.2.10"))
+    camera = controller.camera
+    controller.stream = QuietStream()
+    camera.info.udn = "x"
+    camera.describe = lambda: camera.info
+    asked, sent = threading.Event(), []
+
+    def reply(**params):
+        sent.append(params.get("type") or params["mode"])
+        if sent[-1] == "req_acc_e":
+            asked.set()
+            if granted_late:            # the answer comes after the stop
+                controller._stop.wait(5)
+                return "ok,DC-TEST,remote,open,0123456789abcdef"
+            return "ok_under_research,DC-TEST,remote,open"
+        return "<camrply><result>ok</result></camrply>"
+
+    monkeypatch.setattr(camera, "_get_raw", reply)
+    controller._thread = threading.Thread(target=controller._run, daemon=True)
+    controller._thread.start()
+    assert asked.wait(5)
+    controller.stop()
+    assert not controller._thread.is_alive()
+    assert sent == ["req_acc_g", "req_acc_e"] + (["stopstream"] if granted_late else [])
+
+
+def test_a_forced_end_of_the_server_still_releases_the_session(monkeypatch):
+    # SIGTERM and then Ctrl+C: uvicorn ends without the lifespan's shutdown
+    # and repeats the signals, SIGTERM among them.
+    import signal
+
+    import uvicorn
+
+    controller = appmod.Controller(appmod.Config(camera_ip="192.0.2.10"))
+    controller.camera = ScriptCamera()
+    controller.stream = QuietStream()
+    controller.camera.session_id = "0123456789abcdef"
+
+    def forced(app, **_):
+        app.state.controller = controller
+        signal.raise_signal(signal.SIGTERM)
+
+    monkeypatch.setenv("LUMIX_CAMERA_IP", "192.0.2.10")
+    monkeypatch.setattr(uvicorn, "run", forced)
+    monkeypatch.setattr(appmod.dns, "install", lambda: None)
+    monkeypatch.setattr(appmod.logging_setup, "configure", lambda level: None)
+    before = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        with pytest.raises(SystemExit):
+            appmod.main()
+        assert controller.camera.calls == ["stop_stream"]
+        controller.stop()                       # the lifespan's own call, late
+        assert controller.camera.calls == ["stop_stream"]
+    finally:
+        for sig, handler in before.items():
+            signal.signal(sig, handler)
+        for name in ("controller", "config"):
+            if hasattr(appmod.app.state, name):
+                delattr(appmod.app.state, name)
 
 
 # ---------------------------------------------------------------- set_iso ---
@@ -1249,6 +1540,9 @@ class FakeSession:
 
     def select_slot(self, slot):
         self.selected = getattr(self, "selected", []) + [slot]
+
+    def active_slot(self):
+        return self.selected[-1]
 
 
 CLIP = bytes(range(256)) * 40          # 10240 bytes
@@ -1467,6 +1761,24 @@ def test_another_file_of_the_same_name_is_not_overwritten(card, tmp_path):
     assert (tmp_path / "P1000001-2.MOV").read_bytes() == CLIP
 
 
+def test_a_file_saved_under_a_number_counts_as_saved(card, tmp_path):
+    (tmp_path / "P1000001.MOV").write_bytes(b"an older clip with the same number")
+    (tmp_path / "P1000001-2.MOV").write_bytes(b"and another one")
+    (tmp_path / "P1000001-3.MOV").write_bytes(CLIP)
+    fake = FakeCard()
+    manager = card(fake)
+    _wait(lambda: manager.snapshot()["listed"])
+    assert _item(manager)["state"] == "done"
+
+    # Also when the clip that had the name first was moved away.
+    (tmp_path / "P1000001.MOV").unlink()
+    (tmp_path / "P1000001-3.MOV").rename(tmp_path / "P1000001-2.MOV")
+    manager.refresh()
+    time.sleep(0.2)
+    _wait(lambda: _item(manager)["state"] == "done")
+    assert manager.enqueue(None) == 0 and fake.ranges == []
+
+
 def test_closing_the_view_stops_the_download_and_keeps_the_part(card, tmp_path, monkeypatch):
     session = FakeSession()
     fake = FakeCard(cut_after=2000)
@@ -1597,6 +1909,148 @@ def test_a_recording_started_on_the_camera_closes_the_cards(viewer):
     assert "playmode" not in camera.calls
 
 
+def test_the_first_slot_is_put_back_when_the_cards_were_opened_twice(viewer):
+    controller, camera, _ = viewer
+    active = {"current_sd": "sd2"}
+    camera.get_setting = lambda name: active.get(name, "")
+    camera.set_setting = active.__setitem__
+    controller._state = CameraState(raw={"current_sd": "sd2"})
+    controller.media_open()
+    active["current_sd"] = "sd1"            # the listing went on to the other card
+    controller._state = CameraState(raw={"current_sd": "sd1"})
+    controller.media_open()
+    controller.media_close()
+    assert active["current_sd"] == "sd2"
+
+
+@pytest.mark.parametrize("lost, attempts", [(True, 2), (False, 1)])
+def test_recmode_is_sent_again_only_when_it_got_no_answer(viewer, lost, attempts):
+    from lumixremote.camera import NotReachable
+
+    controller, camera, clock = viewer
+    camera.mode = "play"
+
+    def set_rec_mode():
+        camera.calls.append("recmode")
+        raise NotReachable("timed out") if lost else LumixError("no", reply="err_critical")
+
+    camera.set_rec_mode = set_rec_mode
+    controller._read_state()
+    clock["now"] += 5
+    controller._read_state()                # too soon for a second one
+    assert camera.calls == ["recmode"]
+    clock["now"] += 5
+    controller._read_state()
+    assert camera.calls == ["recmode"] * attempts
+    camera.mode, camera.rec = "play", "on"  # never into a recording
+    clock["now"] += 10
+    controller._read_state()
+    assert camera.calls == ["recmode"] * attempts
+
+
+def test_the_cards_wait_for_a_start_that_is_under_way(viewer):
+    controller, camera, _ = viewer
+    started, answer = threading.Event(), threading.Event()
+
+    def slow_start():
+        started.set()
+        answer.wait(5)
+
+    camera.rec_start = slow_start
+    start = threading.Thread(target=controller.rec_start)
+    start.start()
+    assert started.wait(5)
+    refused: list[str] = []
+
+    def open_cards():
+        try:
+            controller.media_open()
+        except LumixError as exc:
+            refused.append(str(exc))
+
+    cards = threading.Thread(target=open_cards)
+    cards.start()
+    cards.join(0.2)
+    answer.set()
+    start.join(5)
+    cards.join(5)
+    assert refused and "recording is running" in refused[0]
+    assert not controller.media_wanted
+
+
+@pytest.mark.parametrize("cards_open", [True, False])
+def test_no_mode_change_after_a_start_the_poll_did_not_see(viewer, cards_open):
+    # The state still says 'off' when a recording is started through the app
+    # while the keeper decides on playmode or recmode.
+    controller, camera, _ = viewer
+    if cards_open:
+        controller.media_open()
+        controller._streaming = True
+
+        def close_and_start():      # runs while the keeper sends stopstream
+            controller.media_close()
+            controller.rec_start()
+
+        camera.stop_stream = close_and_start
+    else:
+        camera.mode = "play"
+        polled = camera.get_state
+
+        def start_meanwhile():
+            state = polled()
+            controller.rec_start()
+            return state
+
+        camera.get_state = start_meanwhile
+    controller._read_state()
+    assert camera.calls == ["rec_start"]
+
+
+# --------------------------------------------------------------- probe ---
+
+class ProbeCamera(ScriptCamera):
+    class Info(ScriptCamera.Info):
+        friendly_name = capabilities = ""
+        supports_remote_view = True
+
+    ip = "192.0.2.10"
+
+    def autofocus(self):
+        self.calls.append("autofocus")
+
+
+def test_an_aborted_probe_does_not_leave_a_recording_running(monkeypatch, tmp_path):
+    from lumixremote import probe
+
+    camera = ProbeCamera()
+    monkeypatch.setattr(probe, "Camera", lambda ip, **kw: camera)
+
+    def sleep(_):
+        if "rec_start" in camera.calls:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(probe.time, "sleep", sleep)
+    with pytest.raises(KeyboardInterrupt):
+        probe.run_probe("192.0.2.10", "x", 0, 1, True, True, tmp_path)
+    assert camera.calls[-3:] == ["rec_start", "rec_stop", "stop_stream"]
+
+
+def test_the_probe_leaves_the_camera_time_between_two_stream_starts(monkeypatch, tmp_path):
+    from lumixremote import probe
+
+    clock = {"now": 1000.0}
+    camera = ProbeCamera()
+    starts = []
+    camera.start_stream = lambda port: starts.append(clock["now"])
+    monkeypatch.setattr(probe.time, "monotonic", lambda: clock["now"])
+    monkeypatch.setattr(probe.time, "sleep", lambda s: clock.__setitem__("now", clock["now"] + s))
+    stream = LiveStream(port=0)
+    stream.stats.started_at = 0.0       # stalled from the first moment
+    probe._stream_and_report(camera, stream, 0, 20, True, tmp_path)
+    assert len(starts) == 3
+    assert all(b - a >= 8 for a, b in zip(starts, starts[1:]))
+
+
 # ------------------------------------------------------------ appprobe ---
 
 from lumixremote import appprobe  # noqa: E402
@@ -1709,8 +2163,28 @@ def test_only_the_camera_may_report_events():
         assert httpx.request("NOTIFY", url, content=NOTIFY_STOPPED).status_code == 200
         assert seen == [("VRec", "err_UsrStp")]
         subscriber.camera_ip = "192.0.2.10"     # now the sender is a stranger
-        assert httpx.request("NOTIFY", url, content=NOTIFY_STOPPED).status_code == 403
+        # Closed without an answer, before a thread is started for it.
+        with pytest.raises(httpx.TransportError):
+            httpx.request("NOTIFY", url, content=NOTIFY_STOPPED)
         assert len(seen) == 1
+        threads = threading.active_count()
+        with socket.create_connection(("127.0.0.1", port), 5) as idle:
+            assert idle.recv(1) == b""
+            assert threading.active_count() == threads
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_silent_connection_does_not_hold_a_thread_for_good():
+    subscriber = eventsmod.EventSubscriber("127.0.0.1", 0, lambda g, v: None,
+                                           transport=httpx.MockTransport(FakeEventCamera()))
+    server = subscriber._listen()
+    server.RequestHandlerClass.timeout = 0.2
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with socket.create_connection(("127.0.0.1", server.server_port), 5) as idle:
+            assert idle.recv(1) == b""      # closed by the server after the timeout
     finally:
         server.shutdown()
         server.server_close()
@@ -1774,6 +2248,28 @@ def test_both_card_slots_are_listed_and_the_right_one_is_active_for_a_download(c
     assert "sd2" in session.selected[2:]
 
 
+def test_a_slot_changed_behind_the_downloader_is_set_again(card, tmp_path, monkeypatch):
+    monkeypatch.setattr(mediamod.MediaManager, "SLOT_SETTLE", 0.0)
+    session = FakeSession()
+    session.slots = ["sd1"]
+    manager = card(FakeCard(), session)
+    _wait(lambda: manager.snapshot()["listed"])
+    session.selected.append("sd2")          # the camera changed it by itself
+    manager.enqueue(None)
+    _wait(lambda: _item(manager)["state"] == "done")
+    assert session.selected == ["sd1", "sd2", "sd1"]
+
+
+def test_the_active_slot_is_unknown_when_the_camera_refuses_to_name_it(viewer):
+    controller, camera, _ = viewer
+
+    def refuse(name):
+        raise LumixError("no", reply="err_critical")
+
+    camera.get_setting = refuse
+    assert controller.active_slot() == ""
+
+
 def test_settings_of_the_bar_are_validated_set_and_read_back(viewer):
     controller, camera, _ = viewer
     sent = []
@@ -1797,6 +2293,45 @@ def test_the_focus_reply_gives_position_and_an_estimated_distance():
     assert 16000 < focus["distance_mm"] < 32000
     assert appmod.focus_from_reply("ok,10,1024")["distance_mm"] is None
     assert appmod.focus_from_reply("ok") is None
+    # The same position twice in the distance scale.
+    assert appmod.focus_from_reply("ok,300,1024,32000/300,16000/300,8000/400")["position"] == 300
+
+
+def test_a_menu_that_failed_once_is_read_again_but_not_while_recording(viewer):
+    controller, camera, clock = viewer
+    menu = '<m><item cmd_mode="setsetting" cmd_type="iso" cmd_value="200"/></m>'
+    replies = ["<r><result>err_busy</result></r>", menu]
+    asked = []
+
+    def get_info(name):
+        asked.append(name)
+        return replies.pop(0) if name == "allmenu" else LENS
+
+    camera.get_info = get_info
+    controller._read_capabilities()
+    assert asked == ["lens", "allmenu"]
+    clock["now"] += 61
+    camera.rec = "on"
+    controller._read_state()
+    assert asked == ["lens", "allmenu"]
+    camera.rec = "off"
+    controller._read_state()
+    assert asked == ["lens", "allmenu", "allmenu"]
+    assert controller.snapshot_settings()["iso"]["values"] == ["200"]
+
+
+def test_the_aperture_returns_after_a_change_of_lens(viewer):
+    controller, camera, clock = viewer
+    camera.info = ScriptCamera.Info()
+    other = "ok,2048/256,512/256,3755/256,768/256,0,0,other"
+    camera.get_info = lambda name: LENS
+    controller._read_capabilities()
+    header = b"\x00" * 40 + appmod.lens_anchor(other) + bytes.fromhex("05000100")
+    controller.stream.publish(b"frame", header)
+    assert controller.snapshot()["aperture"] == ""
+    camera.get_info = lambda name: other
+    controller._read_state()
+    assert controller.snapshot()["aperture"] == "f/5.6"
 
 
 def test_focus_and_touch_need_the_live_view(viewer):
@@ -1836,6 +2371,80 @@ def test_the_size_in_the_reply_outranks_the_one_in_the_listing(card, tmp_path):
     _wait(lambda: _item(manager)["state"] == "done")
     assert (tmp_path / "P1000001.MOV").read_bytes() == CLIP
     assert _item(manager)["size"] == len(CLIP)
+
+
+class Unstated(FakeCard):
+    """No reply names the size, and the listing is wrong about it."""
+
+    def __init__(self, listed: int, after_the_end: int):
+        super().__init__()
+        self.listed, self.after_the_end = listed, after_the_end
+
+    def __call__(self, request):
+        if request.url.path == "/Server0/CDS_control":
+            return httpx.Response(200, text=_listing(size=self.listed))
+        if request.url.path.endswith(".JPG"):
+            return super().__call__(request)
+        asked = request.headers.get("range", "")
+        self.ranges.append(asked)
+        if asked == f"bytes={len(CLIP)}-" and self.after_the_end != 200:
+            return httpx.Response(self.after_the_end)
+        return httpx.Response(200, content=CLIP)
+
+
+@pytest.mark.parametrize("listed", [5000, 50000])
+@pytest.mark.parametrize("after_the_end", [416, 200])
+def test_a_wrong_size_without_a_better_one_does_not_load_forever(card, tmp_path, listed, after_the_end):
+    fake = Unstated(listed, after_the_end)
+    manager = card(fake)
+    _wait(lambda: manager.snapshot()["listed"])
+    manager.enqueue(None)
+    _wait(lambda: _item(manager)["state"] == "done")
+    assert fake.ranges == ["", f"bytes={len(CLIP)}-"]
+    assert (tmp_path / "P1000001.MOV").read_bytes() == CLIP
+    assert _item(manager)["size"] == len(CLIP)
+
+
+@pytest.mark.parametrize("listed", [5000, 0])
+def test_a_file_listed_with_a_wrong_size_is_saved_once(card, tmp_path, listed):
+    class Lying(FakeCard):
+        def __call__(self, request):
+            if request.url.path == "/Server0/CDS_control":
+                return httpx.Response(200, text=_listing(size=listed))
+            return super().__call__(request)
+
+    # Saved by an older version, which did not note the real size.
+    (tmp_path / "P1000001.MOV").write_bytes(CLIP)
+    fake = Lying()
+    manager = card(fake)
+    _wait(lambda: manager.snapshot()["listed"])
+    assert manager.enqueue(None) == 1
+    _wait(lambda: _item(manager)["state"] == "done")
+    files = [p.name for p in tmp_path.iterdir()]
+    assert sorted(files) == ["P1000001.MOV", "panacontrol-saved.json"]
+
+    # From now on it is known, also to the next start of the app.
+    again = card(fake)
+    _wait(lambda: again.snapshot()["listed"])
+    assert (_item(again)["state"], _item(again)["size"]) == ("done", len(CLIP))
+    assert fake.ranges == [""]
+
+
+def test_a_reply_cut_short_is_not_the_end_while_the_camera_names_the_size(card, tmp_path):
+    class Short(FakeCard):
+        def __call__(self, request):
+            if not request.url.path.endswith(".MOV") or request.headers.get("range"):
+                return super().__call__(request)
+            self.ranges.append("")
+            return httpx.Response(200, content=CLIP[:3000])     # no size, a clean end
+
+    fake = Short()
+    manager = card(fake)
+    _wait(lambda: manager.snapshot()["listed"])
+    manager.enqueue(None)
+    _wait(lambda: _item(manager)["state"] == "done")
+    assert fake.ranges == ["", "bytes=3000-"]
+    assert (tmp_path / "P1000001.MOV").read_bytes() == CLIP
 
 
 def test_a_slot_that_cannot_be_selected_yet_is_an_interruption_not_the_end(card, tmp_path, monkeypatch):
@@ -2152,6 +2761,60 @@ def test_a_run_gives_up_when_the_camera_never_reaches_playback(card, monkeypatch
     assert session.calls == ["enter", "leave"]
 
 
+class TwoFiles(FakeCard):
+    """The same clip twice, as P1000001.MOV and P1000002.MOV."""
+
+    refused = "DO0110001"
+
+    def __call__(self, request):
+        if request.url.path == "/Server0/CDS_control":
+            one = re.search(r"&lt;item.*&lt;/item&gt;", _listing()).group(0)
+            two = one.replace("0110001", "0110002").replace("P1000001", "P1000002")
+            return httpx.Response(200, text=_listing().replace(one, one + two)
+                                  .replace("<TotalMatches>1", "<TotalMatches>2")
+                                  .replace("<NumberReturned>1", "<NumberReturned>2"))
+        if self.refused and self.refused in request.url.path:
+            return httpx.Response(404)
+        return super().__call__(request)
+
+
+class TwoFileSession(SyncSession):
+    def content_count(self):
+        return 2
+
+
+def test_a_file_the_camera_refuses_does_not_stop_the_others(card, tmp_path):
+    session = TwoFileSession()
+    manager = card(TwoFiles(), session)
+    manager.start_sync(session.enter, session.leave)
+    _wait(lambda: manager.sync_state()["status"] == "failed")
+    state = manager.sync_state()
+    assert [f["result"] for f in state["files"]] == ["failed", "saved"]
+    assert state["error"] == "P1000001.MOV: HTTP 404"
+    assert (tmp_path / "P1000002.MOV").read_bytes() == CLIP
+
+
+def test_a_run_ends_when_the_camera_vanishes_between_two_files(card, tmp_path, monkeypatch):
+    monkeypatch.setattr(mediamod.MediaManager, "GIVE_UP_AFTER", 0.3)
+    session = TwoFileSession()
+
+    class Vanishing(TwoFiles):
+        refused = ""
+
+        def __call__(self, request):
+            if "/DO0110001" in request.url.path:
+                session.media_ready = False     # the last thing it answers
+            return super().__call__(request)
+
+    manager = card(Vanishing(), session)
+    manager.start_sync(session.enter, session.leave)
+    _wait(lambda: manager.sync_state()["status"] == "failed", 8.0)
+    state = manager.sync_state()
+    assert "did not come back" in state["error"]
+    assert [f["result"] for f in state["files"]] == ["saved", "skipped"]
+    assert session.calls == ["enter", "leave"]
+
+
 def test_the_state_of_a_run_is_readable_before_the_first_one(card):
     state = card(FakeCard()).sync_state()
     assert (state["status"], state["files"], state["error"]) == ("idle", [], "")
@@ -2219,3 +2882,38 @@ def test_the_size_check_asks_for_headers_around_4_gib(tmp_path, capsys):
     assert {"", "bytes=0-1023", "bytes=0-", f"bytes={(1 << 32) - 1024}-{(1 << 32) - 1}",
             f"bytes={1 << 32}-{(1 << 32) + 1023}", f"bytes={big - 1024}-{big - 1}"} == ranges
     assert ("HEAD", "/DO1.MP4", "") in seen
+
+
+def test_the_media_probe_puts_the_slot_back_once(tmp_path, monkeypatch):
+    from lumixremote import mediaprobe
+
+    monkeypatch.setattr(mediaprobe.time, "sleep", lambda _: None)
+    probe = mediaprobe.Probe("192.0.2.10", "t", 0, tmp_path, 10, 1, slot="sd1")
+    probe.cam.get_setting = lambda name: "sd2"
+    probe.watch_mode = lambda *a, **kw: "play"
+    sent = []
+    probe.raw = lambda **params: sent.append(params["value"]) or "ok"
+    probe.step_playmode()
+    probe.restore_slot()
+    probe.restore_slot()
+    assert sent == ["playmode", "sd1", "sd2"]
+
+
+@pytest.mark.parametrize("rec, sends", [("off", True), ("on", False), (None, False)])
+def test_the_app_probe_sends_no_playmode_unless_nothing_records(tmp_path, monkeypatch, rec, sends):
+    monkeypatch.setattr(appprobe.time, "sleep", lambda _: None)
+    probe = appprobe.AppProbe("192.0.2.10", "t", 0, tmp_path, 10, 1)
+    sent = []
+
+    def raw(**params):
+        if params.get("mode") == "getstate":
+            state = f"<state><rec>{rec}</rec><cammode>play</cammode></state>" if rec else ""
+            return f"<camrply><result>ok</result>{state}</camrply>"
+        sent.append(params.get("value") or params["mode"])
+        return "<camrply><result>ok</result></camrply>"
+
+    probe.raw = raw
+    probe.watch = lambda *a, **kw: True
+    probe.browse = lambda *a: None
+    probe.step_cards()
+    assert ("playmode" in sent) is sends

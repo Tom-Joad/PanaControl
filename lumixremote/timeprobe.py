@@ -37,6 +37,7 @@ import time
 import httpx
 
 from .camera import DESCRIPTOR_PORT, LumixError
+from .logging_setup import quiet_http
 from .media import (CDS_PATH, DLNA_AGENT, DOWNLOAD_AGENT, MP4_EPOCH, SOAP_ACTION,
                     Entry, Resource, box_header, box_times, browse_envelope,
                     safe_name)
@@ -423,6 +424,7 @@ def main(argv: list[str] | None = None) -> int:
         level=logging.DEBUG if args.verbose else logging.WARNING,
         format="%(levelname)-7s %(name)s: %(message)s",
     )
+    quiet_http()
     try:
         return TimeProbe(args.ip, args.name, 49199, args.outdir,
                          args.files, args.record).run()

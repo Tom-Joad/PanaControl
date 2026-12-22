@@ -641,6 +641,7 @@ const stage = el("stage");
 const view  = el("view");
 
 let lastStatus = null;
+let appGone = false;
 let flashTimer = null;
 
 /* ---- Live view ----------------------------------------------------- */
@@ -678,8 +679,15 @@ async function poll() {
     if (!r.ok) throw new Error("HTTP " + r.status);
     s = await r.json();
   } catch (err) {
+    appGone = true;
     render(null, String(err && err.message || err));
     return;
+  }
+  if (appGone) {
+    // The app was restarted. A browser may take the end of the old stream for
+    // its regular end and keep the last picture, without an error event.
+    appGone = false;
+    openStream();
   }
   render(s, "");
 }
@@ -1286,17 +1294,19 @@ el("stop").addEventListener("click", (e) => {
 document.addEventListener("keydown", (ev) => {
   if (ev.repeat) return;
   const recording = !!(lastStatus && lastStatus.recording);
+  // Ctrl+F, Cmd+V and the like belong to the browser.
+  const plain = !ev.ctrlKey && !ev.metaKey && !ev.altKey;
   if (ev.code === "Space" || ev.key === "Enter") {
     // Keep Space and Enter from activating a focused button by themselves.
     if (ev.target.tagName === "BUTTON"
         || (ev.code === "Space" && ev.target.tagName !== "SELECT")) ev.preventDefault();
-    if (ev.code === "Space" && !recording && ev.target.tagName !== "SELECT"
+    if (ev.code === "Space" && plain && !recording && ev.target.tagName !== "SELECT"
         && !el("start").disabled) {
       el("start").click();
     }
-  } else if ((ev.key === "f" || ev.key === "F") && ev.target.tagName !== "SELECT") {
+  } else if (plain && (ev.key === "f" || ev.key === "F") && ev.target.tagName !== "SELECT") {
     if (!el("af").disabled) el("af").click();
-  } else if ((ev.key === "v" || ev.key === "V") && ev.target.tagName !== "SELECT") {
+  } else if (plain && (ev.key === "v" || ev.key === "V") && ev.target.tagName !== "SELECT") {
     if (!mediaOpen) toggleFull();
   } else if (ev.key === "Escape" && body.classList.contains("full") && !fullscreenElement()) {
     // Hidden bar without real full screen: Esc leaves it as well.
@@ -1377,6 +1387,7 @@ el("full").addEventListener("click", (e) => {
 // hand: Safari on the iPhone does not reliably send dblclick for taps.
 let lastTap = { time: 0, x: 0, y: 0 };
 stage.addEventListener("pointerup", (ev) => {
+  if (ev.button > 0) return;      // a right-click opens the menu, nothing else
   if (ev.target.closest("#full") || ev.target.closest("#notice") || mediaOpen) return;
   if (touchOn) {
     // A tap is a focus point now, so the double-tap for full screen rests;

@@ -44,6 +44,8 @@ services:
       # picture arrives.
       - "${LUMIX_STREAM_PORT:-49199}:${LUMIX_STREAM_PORT:-49199}/udp"
       # The camera connects here to report events; same number on both sides.
+      # With LUMIX_EVENT_PORT=0 (events off) remove this line: compose refuses
+      # to publish port 0.
       - "${LUMIX_EVENT_PORT:-49198}:${LUMIX_EVENT_PORT:-49198}/tcp"
 
     # stopstream takes time. If the process is killed before, the camera's

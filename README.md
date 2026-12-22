@@ -124,7 +124,8 @@ download folder, **Download all** everything that is not there yet.
   A different file of the same name is kept; the new one gets `-2` in its
   name.
 * The app keeps a list of what it has saved, `panacontrol-saved.json` in
-  the download folder, with the name, size, length and card of each file. A
+  the download folder, with the name, size, length and card of each file,
+  and its real size where the camera lists a wrong one. A
   run started by a script ([From a script](#from-a-script)) leaves out what
   is on that list, also when the file has been moved out of the folder
   since. In the interface such a file can be saved again; to have a script
@@ -160,7 +161,7 @@ view** there ends the run as `cancelled`.
 
 ```bash
 curl -X POST http://192.0.2.20:8080/api/media/sync
-until curl -s http://192.0.2.20:8080/api/media/sync | grep -q '"status":"\(done\|failed\|cancelled\)"'; do sleep 10; done
+until curl -s http://192.0.2.20:8080/api/media/sync | grep -q '"status":"\(done\|failed\|cancelled\|idle\)"'; do sleep 10; done
 curl -s http://192.0.2.20:8080/api/media/sync
 ```
 
@@ -174,6 +175,10 @@ do {
 if ($run.status -ne "done") { throw "Download $($run.status): $($run.error)" }
 $run.files | Where-Object result -eq "saved" | ForEach-Object name
 ```
+
+The state of a run is kept in memory only: `idle` in place of a result means
+that the app was restarted meanwhile, or that no run was started. Start one
+again then; it continues with what is missing.
 
 Like the rest of the interface this needs no token: whoever reaches the app
 can already do the same there. See [Security](#security).
@@ -233,7 +238,7 @@ the recording ended.
 | `-e LUMIX_CAMERA_IP` | -- (required) | The camera's address |
 | `-e LUMIX_DEVICE_NAME` | `lumix-remote` | Name shown on the camera's display during registration |
 | `-e LUMIX_STREAM_PORT` | `49199` | UDP port for the live view |
-| `-e LUMIX_EVENT_PORT` | `49198` | TCP port the camera reports its events to; `0` switches them off |
+| `-e LUMIX_EVENT_PORT` | `49198` | TCP port the camera reports its events to; `0` switches them off (with `docker-compose.yml`, also remove its line under `ports`) |
 | `-e LUMIX_EVENT_HOST` | -- | Address the camera reports to, if not the container's own: with port mapping, the host's address |
 | `-e LUMIX_WEB_HOST` | `0.0.0.0` in the image | Where the interface listens |
 | `-e LUMIX_WEB_PORT` | `8080` | Port of the interface |
@@ -243,7 +248,12 @@ the recording ended.
 | `--stop-timeout 30` | -- | Time for the ordered shutdown, see above |
 
 In the container the configuration comes from environment variables, so no
-`config.toml` has to be mounted. They take precedence over `config.toml`.
+`config.toml` has to be mounted. They take precedence over `config.toml`,
+also the ones the image sets itself: `LUMIX_WEB_HOST`, `LUMIX_WEB_PORT`,
+`LUMIX_STREAM_PORT`, `LUMIX_EVENT_PORT` and `LUMIX_DOWNLOAD_DIR`
+(`/downloads`). Change those five as variables; in a mounted `config.toml`
+they have no effect. The log names every variable that replaces a different
+value from the file (`config_overridden_by_environment`).
 
 There is no `/config` volume: the app keeps no state of its own, and an
 interrupted download is continued from the part file in the download folder.
@@ -439,7 +449,7 @@ contain the camera's identifiers and stay out of the repository.
 | `--download-mb 32` | megabytes to fetch per sample file at most |
 | `--sizes` | instead of the samples: how the camera answers for clips of every size (reply headers of HEAD, GET and `Range` at the start, around 4 GiB and at the end; no file contents) |
 | `--sizes-max 16` | clips to check with `--sizes` at most, spread over all sizes |
-| `--slot sd1` | card slot to list (default: the current one) |
+| `--slot sd1` | card slot to list (default: the current one); the slot that was active is put back at the end |
 
 ### Test of live view, recording and settings
 
@@ -483,6 +493,7 @@ it nothing is recorded. Stop PanaControl first. The replies land in
 | `lumixremote/app.py` | Connection keeper, routes, MJPEG output |
 | `lumixremote/media.py` | Listing the cards, download queue with resume |
 | `lumixremote/events.py` | Subscription to the camera's events (recording started, ended, why) |
+| `lumixremote/healthcheck.py` | The container's health check |
 | `lumixremote/static/` | Interface without a build step, stylesheets and fonts; `app/` holds the home-screen manifest, icons and the keep-awake video |
 | `lumixremote/probe.py` | Measuring run and results |
 | `lumixremote/mediaprobe.py` | Test of listing, download, events and state |

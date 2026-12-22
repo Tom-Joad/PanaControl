@@ -129,8 +129,12 @@ class Camera:
     commands from the web interface don't get in each other's way.
     """
 
-    def __init__(self, ip: str, device_name: str = "lumix-remote", timeout: float = 5.0):
+    def __init__(self, ip: str, device_name: str = "lumix-remote", timeout: float = 5.0,
+                 stop: threading.Event | None = None):
         self.ip = ip
+        # Set when the app shuts down: no further attempt to register then,
+        # or the camera would grant a session that nobody releases.
+        self._stop = stop or threading.Event()
         self.device_name = device_name
         self.info = DeviceInfo()
         self.session_id: str | None = None
@@ -245,7 +249,7 @@ class Camera:
         reported = ""
         attempts = 0
 
-        while time.monotonic() < deadline:
+        while time.monotonic() < deadline and not self._stop.is_set():
             attempts += 1
             last = self._get_raw(
                 mode="accctrl", type="req_acc_e", value=udn_hex, value2=name_hex
@@ -265,7 +269,8 @@ class Camera:
                     "firmware": self.info.firmware,
                     "attempts": attempts,
                 })
-                self._announce_name()
+                if not self._stop.is_set():
+                    self._announce_name()
                 return self.session_id
 
             # Report the interim reply once, not on every attempt; otherwise
@@ -274,8 +279,10 @@ class Camera:
                 reported = last
                 log.info("registration_pending", extra={"reply": last})
 
-            time.sleep(poll_interval)
+            self._stop.wait(poll_interval)
 
+        if self._stop.is_set():
+            raise LumixError("registration given up: the app is stopping")
         raise LumixError(
             f"registration not completed after {attempts} attempts "
             f"(last reply: {last!r}). If the camera's display shows a prompt, "

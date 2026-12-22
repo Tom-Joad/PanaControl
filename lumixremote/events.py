@@ -136,6 +136,8 @@ class EventSubscriber:
         subscriber = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
+            timeout = 10.0      # a connection that says nothing holds a thread
+
             def do_NOTIFY(self):  # noqa: N802 - the method name is the HTTP verb
                 # Only the camera may report; anyone else on the network could
                 # otherwise fake the end of a recording.
@@ -156,7 +158,13 @@ class EventSubscriber:
             def log_message(self, *args):   # the app logs in its own format
                 pass
 
-        return http.server.ThreadingHTTPServer(("0.0.0.0", self.port), Handler)
+        class Server(http.server.ThreadingHTTPServer):
+            def verify_request(self, request, client_address):
+                # Before a thread is started for the connection: anyone on the
+                # network could otherwise hold any number of them open.
+                return subscriber._from_camera(client_address[0])
+
+        return Server(("0.0.0.0", self.port), Handler)
 
     def _from_camera(self, address: str) -> bool:
         try:

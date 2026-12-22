@@ -21,9 +21,17 @@ import time
 import tomllib
 
 from .camera import Camera, LumixError
+from .logging_setup import quiet_http
 from .stream import LiveStream
 
 log = logging.getLogger("probe")
+
+# recmode takes longer than the five seconds of the default timeout; when it
+# runs into it, the camera is at err_busy afterwards (protocol.md).
+CAMERA_TIMEOUT = 15.0
+# Gap between two startstream calls. A second one after three seconds was
+# answered with err_busy and cost the session (protocol.md).
+KICK_GAP = 8.0
 
 
 def load_config(path: pathlib.Path) -> dict:
@@ -49,7 +57,7 @@ def run_probe(ip: str, device_name: str, port: int, duration: float,
     """Run the diagnosis. However it ends (Ctrl+C, a refused command, an
     error), the session is released: without stopstream the camera stays
     locked until it is switched off and on."""
-    cam = Camera(ip, device_name=device_name)
+    cam = Camera(ip, device_name=device_name, timeout=CAMERA_TIMEOUT)
     try:
         return _measure(cam, ip, port, duration, restart_on_stall,
                         test_commands, outdir)
@@ -87,19 +95,22 @@ def _measure(cam: Camera, ip: str, port: int, duration: float,
 
     if test_commands:
         print("\n[3b] Command test: watch the lens and the recording indicator")
-        for label, fn in (("Autofocus", cam.autofocus),
-                          ("Record start", cam.rec_start)):
-            try:
-                fn()
-                print(f"      {label:<15}: ok")
-            except LumixError as exc:
-                print(f"      {label:<15}: ERROR {exc}")
-            time.sleep(2)
         try:
-            cam.rec_stop()
-            print(f"      {'Record stop':<15}: ok")
-        except LumixError as exc:
-            print(f"      {'Record stop':<15}: ERROR {exc}")
+            for label, fn in (("Autofocus", cam.autofocus),
+                              ("Record start", cam.rec_start)):
+                try:
+                    fn()
+                    print(f"      {label:<15}: ok")
+                except LumixError as exc:
+                    print(f"      {label:<15}: ERROR {exc}")
+                time.sleep(2)
+        finally:
+            # Ctrl+C in between too: the recording must not go on by itself.
+            try:
+                cam.rec_stop()
+                print(f"      {'Record stop':<15}: ok")
+            except LumixError as exc:
+                print(f"      {'Record stop':<15}: ERROR {exc}")
 
     print(f"\n[4/5] Live stream on UDP {port}, running {duration:.0f} s")
     print("      (On the first start the firewall asks about incoming")
@@ -131,13 +142,13 @@ def _stream_and_report(cam: Camera, stream: LiveStream, port: int,
 
     deadline = time.monotonic() + duration
     next_report = time.monotonic() + 10
-    last_restart = 0.0
+    last_restart = time.monotonic()     # the startstream above
 
     while time.monotonic() < deadline:
         time.sleep(0.25)
         now = time.monotonic()
 
-        if stream.stalled and now - last_restart > 3.0:
+        if stream.stalled and now - last_restart >= KICK_GAP:
             if restart_on_stall:
                 try:
                     cam.start_stream(port)
@@ -233,6 +244,7 @@ def main(argv: list[str] | None = None) -> int:
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(levelname)-7s %(name)s: %(message)s",
     )
+    quiet_http()
 
     cfg: dict = {}
     if args.ip is None:

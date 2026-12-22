@@ -38,6 +38,17 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(payload, separators=(",", ":"), default=str)
 
 
+def quiet_http() -> None:
+    """Keep the HTTP client's own lines out of the log, at every level.
+
+    httpx names the full address of each request. In the registration that
+    carries the camera's UDN and the device name, hex encoded but trivially
+    reversible, and a DEBUG log is what gets attached to a bug report.
+    """
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
 def configure(level: str = "INFO") -> None:
     """Install the JSON formatter as the only handler, for every logger."""
     handler = logging.StreamHandler(sys.stdout)
@@ -46,3 +57,4 @@ def configure(level: str = "INFO") -> None:
     root.handlers.clear()
     root.addHandler(handler)
     root.setLevel(level.upper())
+    quiet_http()

@@ -4,13 +4,17 @@
 # container (S6_BEHAVIOUR_IF_STAGE2_FAILS=2) with an ERROR line in the log.
 
 # The app can't start without the camera's address. A mounted config.toml
-# (LUMIX_CONFIG) may provide it instead.
-if [[ -z ${LUMIX_CAMERA_IP} ]] && [[ ! -f ${LUMIX_CONFIG:-/nonexistent} ]]; then
+# (LUMIX_CONFIG, or /app/config.toml) may provide it instead. The app runs in
+# /app, so a relative path counts from there.
+cd /app || exit 1
+if [[ -z ${LUMIX_CAMERA_IP} ]] && [[ ! -f ${LUMIX_CONFIG:-config.toml} ]]; then
     echo "ERROR: LUMIX_CAMERA_IP is required: set it to the camera's address" >&2
     exit 1
 fi
 
+AS_ABC=()
 if [[ -z ${LSIO_NON_ROOT_USER} ]]; then
+    AS_ABC=(s6-setuidgid abc)
     PUID=${PUID:-911}
     PGID=${PGID:-911}
     if [[ ! ${PUID} =~ ^[0-9]+$ ]] || [[ ! ${PGID} =~ ^[0-9]+$ ]]; then
@@ -36,4 +40,11 @@ if [[ -z ${LSIO_NON_ROOT_USER} ]]; then
         [[ ${MASK} =~ ^[0-7]{1,4}$ ]] || MASK=022
         chmod "$(printf '%o' $(( 0777 & ~0${MASK} )))" "${DOWNLOADS}"
     fi
+fi
+
+# The app's own check of every setting, as the user it runs as. Left to the
+# app, a mistake would end it, and s6 would start it again every second.
+if ! PROBLEM=$("${AS_ABC[@]}" python3 -c 'from lumixremote.app import Config; Config.load()' 2>&1); then
+    echo "ERROR: ${PROBLEM}" >&2
+    exit 1
 fi

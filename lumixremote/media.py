@@ -338,18 +338,35 @@ class SavedList:
             log.warning("saved_list_unreadable", extra={"error": str(exc)})
             return set()
 
-    def add(self, files: list[tuple[str, int, str, str]]) -> None:
+    def real_sizes(self) -> dict[tuple[str, int, str], int]:
+        """The real size of files the camera lists with a wrong one, as a
+        download found it: by name, listed size and length."""
+        try:
+            return {self._key(e): e["real_size"] for e in self._load()
+                    if isinstance(e.get("real_size"), int)}
+        except ValueError:
+            return {}       # known() says so in the log
+
+    def add(self, files: list[tuple[str, int, str, str]],
+            real_sizes: dict[tuple[str, int, str], int] | None = None) -> None:
         """Note each (name, size, length, card) whose first three are not
-        listed yet."""
+        listed yet, and the real size where the listed one was wrong."""
+        real_sizes = real_sizes or {}
         try:
             entries = self._load()
             known = {self._key(e) for e in entries}
-            new = [f for f in dict.fromkeys(files) if f[1] > 0 and f[:3] not in known]
-            if not new:
+            new = [f for f in dict.fromkeys(files)
+                   if (f[1] > 0 or f[:3] in real_sizes) and f[:3] not in known]
+            corrected = [e for e in entries
+                         if e.get("real_size") != real_sizes.get(self._key(e), e.get("real_size"))]
+            if not new and not corrected:
                 return
             now = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
             entries += [{"name": name, "size": size, "duration": duration, "card": card, "saved": now}
                         for name, size, duration, card in new]
+            for entry in entries:
+                if self._key(entry) in real_sizes:
+                    entry["real_size"] = real_sizes[self._key(entry)]
             temp = self.path.with_name(self.path.name + ".tmp")
             temp.write_text(json.dumps({"format": SAVED_FORMAT, "files": entries}, indent=1) + "\n",
                             encoding="utf-8")
@@ -372,6 +389,8 @@ class MediaFile:
     kind: str
     # Recording time by the camera's clock, from the listing or the download.
     recorded: str = ""
+    # The size comes from a reply for this file, not from the listing.
+    size_stated: bool = False
 
 
 @dataclass
@@ -449,10 +468,15 @@ class Session(Protocol):
     def content_count(self) -> int: ...
     def card_slots(self) -> list[str]: ...
     def select_slot(self, slot: str) -> None: ...
+    def active_slot(self) -> str: ...
 
 
 class NoSpace(LumixError):
     """The download folder is too full for this file; others may still fit."""
+
+
+class FileRefused(LumixError):
+    """The camera refused this one file; others may still be served."""
 
 
 class Cancelled(Exception):
@@ -483,6 +507,7 @@ class MediaManager:
     CHUNK = 256 * 1024
     RETRY_WAIT = 5.0         # between two attempts on the same file
     GIVE_UP_AFTER = 900.0    # without a single new byte
+    MAX_RESTARTS = 3         # part files thrown away because no size fits
     INDEX_WAIT = 60.0        # for the camera to build its index
     THUMB_CACHE = 2000
     RESERVE = 64 * 1024 * 1024   # free space kept on the target
@@ -653,8 +678,8 @@ class MediaManager:
             # Decided before asking whether the camera is ready: a download
             # that gave up on a silent camera has to end the run too.
             failed = [i for i in self._items.values() if i.state == "failed"]
-            # A failure that is not about space empties the queue; what was
-            # left then counts as not saved either.
+            # A failure that is not about a single file empties the queue;
+            # what was left then counts as not saved either.
             if failed or any(i.state != "done" and i.id not in run.earlier
                              for i in self._items.values()):
                 large = [i for i in self._items.values() if i.too_large and i.state != "done"]
@@ -669,6 +694,9 @@ class MediaManager:
                 run.unready_since = now
             if run.step == "listing" and now - run.unready_since > self.SYNC_READY_WAIT:
                 return lambda: self._finish_sync("failed", "The camera did not reach playback")
+            if run.step == "downloading" and now - run.unready_since > self.GIVE_UP_AFTER:
+                # Gone between two files; within one, _wait_for_camera gives up.
+                return lambda: self._finish_sync("failed", "The camera did not come back")
             return None
         run.unready_since = None
         if run.step == "listing" and self._listed and not self._relist:
@@ -969,9 +997,11 @@ class MediaManager:
         if folder_problem(self.folder):
             return
         saved = SavedList(self.folder)
-        known = saved.known()
+        known, real_sizes = saved.known(), saved.real_sizes()
         present: list[tuple[str, int, str, str]] = []
         for item in items.values():
+            for file, key in zip(item.files, self._identity(item)):
+                file.size = real_sizes.get(key, file.size)
             identity = self._identity(item)
             if all(self._present(f) for f in item.files):
                 item.state, item.done = "done", item.size
@@ -987,15 +1017,34 @@ class MediaManager:
         the same size); the length makes a mix-up unlikely."""
         return [(f.name, f.size, item.duration) for f in item.files]
 
-    def _present(self, file: MediaFile) -> bool:
-        try:
-            return file.size > 0 and (self.folder / file.name).stat().st_size == file.size
-        except OSError:
-            return False
+    def _saved_as(self, file: MediaFile) -> tuple[pathlib.Path | None, pathlib.Path]:
+        """(where the file is saved whole already, the name a new copy gets).
 
-    def _use_slot(self, slot: str) -> None:
-        """Make the card slot active that the next requests refer to."""
-        if not slot or slot == self._slot:
+        A different file of the same name is kept and the new one gets a
+        number, so all the numbers in use are looked through."""
+        stem, dot, ext = file.name.rpartition(".")
+        free: pathlib.Path | None = None
+        for n in range(1, 1000):
+            name = file.name if n == 1 else f"{stem}-{n}.{ext}" if dot else f"{file.name}-{n}"
+            path = self.folder / name
+            try:
+                if path.stat().st_size == file.size and file.size:
+                    return path, path
+            except OSError:
+                free = free or path
+                # The first name alone may be free again: moved away.
+                if n > 1:
+                    break
+        return None, free or self.folder / file.name
+
+    def _present(self, file: MediaFile) -> bool:
+        return file.size > 0 and self._saved_as(file)[0] is not None
+
+    def _use_slot(self, slot: str, ask: bool = False) -> None:
+        """Make the card slot active that the next requests refer to. With
+        `ask` the camera is asked first instead of trusting what was set last."""
+        if not slot or (slot == self._slot
+                        and (not ask or self.session.active_slot() == slot)):
             return
         with self._cond:
             if self._gone_locked():
@@ -1043,8 +1092,10 @@ class MediaManager:
             for file in item.files:
                 self._download_file(item, file, base)
                 base += file.size
+            real = self._identity(item)
             SavedList(self.folder).add(
-                [(*key, item.slot) for key in listed + self._identity(item)])
+                [(*key, item.slot) for key in listed + real],
+                {a: b[1] for a, b in zip(listed, real) if a != b})
             with self._cond:
                 item.state, item.done = "done", item.size
                 self._changed_locked(item)
@@ -1060,60 +1111,73 @@ class MediaManager:
             with self._cond:
                 item.state, item.error = "failed", str(exc)
                 self._changed_locked(item)
-                if not isinstance(exc, NoSpace):
+                if not isinstance(exc, (NoSpace, FileRefused)):
                     # What comes next would fail the same way.
                     self._cancel_locked()
             log.warning("media_download_failed", extra={"file": item.name, "error": str(exc)})
 
-    def _target(self, file: MediaFile) -> pathlib.Path:
-        """Where the file goes. A different file of the same name is kept."""
-        target = self.folder / file.name
-        if target.exists() and target.stat().st_size != file.size:
-            stem, dot, ext = file.name.rpartition(".")
-            for n in range(2, 1000):
-                other = self.folder / (f"{stem}-{n}.{ext}" if dot else f"{file.name}-{n}")
-                if not other.exists() or other.stat().st_size == file.size:
-                    return other
-        return target
 
     def _download_file(self, item: MediaItem, file: MediaFile, base: int) -> None:
         problem = folder_problem(self.folder)
         if problem:
             raise LumixError(problem)
-        target = self._target(file)
-        if target.exists() and file.size and target.stat().st_size == file.size:
+        saved, target = self._saved_as(file)
+        if saved:
             self._progress(item, base + file.size)
             return
         part = target.with_name(f"{target.name}.{file.size}.part")
         last_progress = time.monotonic()
+        # Without a size in the reply, the one in the listing may be wrong.
+        # Then the file is complete where two replies in a row ended by
+        # themselves: the second one was asked for what comes after.
+        ended_at = -1
+        restarts = 0
+        leftover = True     # the part file is from an earlier run
 
         while True:
             self._check_cancel()
             offset = part.stat().st_size if part.exists() else 0
-            if file.size and offset > file.size:
+            if file.size and offset > file.size and (leftover or file.size_stated):
                 part.unlink()
                 offset = 0
+            leftover = False
             if file.size and offset == file.size:
                 break
             free = shutil.disk_usage(self.folder).free
-            if file.size and free < file.size - offset + self.RESERVE:
+            if file.size and free < max(file.size - offset, 0) + self.RESERVE:
                 raise NoSpace(
                     f"not enough space in the download folder for {file.name}")
             try:
                 try:
-                    self._use_slot(item.slot)
+                    # Both cards may hold a file under the same address, and
+                    # the slot can change without this thread (a button on the
+                    # camera, a new registration): the wrong clip would be
+                    # saved under the right name.
+                    self._use_slot(item.slot, ask=True)
                 except LumixError as exc:
                     # The session may just be coming back after a dropout;
                     # that is an interruption, not the end of the download.
                     raise httpx.TransportError(f"card slot not selected: {exc}") from exc
-                got = self._fetch(item, file, part, offset, base)
+                got = self._fetch(item, file, part, offset, base, ended_at)
             except httpx.HTTPError as exc:
+                ended_at = -1
                 got = part.stat().st_size - offset if part.exists() else 0
                 log.info("media_download_interrupted", extra={
                     "file": file.name, "at": offset + max(got, 0), "error": str(exc)})
             else:
+                size = part.stat().st_size if part.exists() else 0
                 if not file.size:
-                    break       # size unknown: the reply's end is the file's end
+                    # Size unknown: the reply's end is the file's end.
+                    self._correct_size(item, file, size)
+                    break
+                if offset and not size:
+                    restarts += 1
+                    if restarts > self.MAX_RESTARTS:
+                        raise FileRefused(f"{file.name}: the camera names no size that fits the file")
+                elif size and size == ended_at and not file.size_stated:
+                    self._correct_size(item, file, size)
+                    break
+                ended_at = size
             if got > 0:
                 last_progress = time.monotonic()
             elif time.monotonic() - last_progress > self.GIVE_UP_AFTER:
@@ -1123,6 +1187,13 @@ class MediaManager:
                 break
             self._wait_for_camera()
 
+        # The size may have turned out to be another than listed, and a copy
+        # of that size may be there already.
+        saved, target = self._saved_as(file)
+        if saved:
+            part.unlink()
+            self._progress(item, base + file.size)
+            return
         # Before the rename, which keeps the time: a file under its final
         # name counts as saved and is not touched again.
         self._set_recorded_time(part, file)
@@ -1147,14 +1218,24 @@ class MediaManager:
             return
         log.debug("media_time_set", extra={"file": file.name, "source": source})
 
+    def _correct_size(self, item: MediaItem, file: MediaFile, size: int) -> None:
+        log.info("media_size_corrected", extra={
+            "file": file.name, "listed": file.size, "actual": size})
+        with self._cond:
+            file.size = size
+            self._changed_locked(item)
+
     def _fetch(self, item: MediaItem, file: MediaFile, part: pathlib.Path,
-               offset: int, base: int) -> int:
-        """One request; appends to the part file. Returns the bytes received."""
+               offset: int, base: int, ended_at: int = -1) -> int:
+        """One request; appends to the part file. Returns the bytes received.
+        `ended_at` is the length at which the reply before ended by itself."""
         headers = {"User-Agent": DOWNLOAD_AGENT, **self.session.media_headers()}
         if offset:
             headers["Range"] = f"bytes={offset}-"
         received = 0
         with self._http.stream("GET", file.url, headers=headers) as r:
+            if offset and r.status_code == 416 and offset == ended_at and not file.size_stated:
+                return 0        # nothing comes after: that was all of it
             if offset and r.status_code == 416:
                 # The part file reaches past the file's real end: the size in
                 # the listing was wrong. Start over; the reply then says it.
@@ -1162,22 +1243,20 @@ class MediaManager:
                 return 0
             file.recorded = r.headers.get("X-REC_DATE_TIME", "") or file.recorded
             actual = self._size_from(r)
+            if actual:
+                file.size_stated = True
             if actual and actual != file.size:
                 # The reply knows the size better than the listing, where
                 # placeholders were seen (for the preview pictures).
-                log.info("media_size_corrected", extra={
-                    "file": file.name, "listed": file.size, "actual": actual})
-                with self._cond:
-                    file.size = actual
-                    self._changed_locked(item)
+                self._correct_size(item, file, actual)
             if offset and r.status_code == 200:
                 offset = 0      # the camera ignored Range: start over
             elif offset and (r.status_code != 206 or not r.headers.get(
                     "Content-Range", "").startswith(f"bytes {offset}-")):
-                raise LumixError(f"{file.name}: the camera answered a resumed "
-                                 f"download with HTTP {r.status_code}")
+                raise FileRefused(f"{file.name}: the camera answered a resumed "
+                                  f"download with HTTP {r.status_code}")
             elif not offset and r.status_code != 200:
-                raise LumixError(f"{file.name}: HTTP {r.status_code}")
+                raise FileRefused(f"{file.name}: HTTP {r.status_code}")
             with part.open("ab" if offset else "wb") as out:
                 for chunk in r.iter_bytes(self.CHUNK):
                     out.write(chunk)
