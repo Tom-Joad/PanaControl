@@ -1970,6 +1970,51 @@ def test_no_mode_change_after_a_start_the_poll_did_not_see(viewer, cards_open):
     assert camera.calls == ["rec_start"]
 
 
+# --------------------------------------------------------------- probe ---
+
+class ProbeCamera(ScriptCamera):
+    class Info(ScriptCamera.Info):
+        friendly_name = capabilities = ""
+        supports_remote_view = True
+
+    ip = "192.0.2.10"
+
+    def autofocus(self):
+        self.calls.append("autofocus")
+
+
+def test_an_aborted_probe_does_not_leave_a_recording_running(monkeypatch, tmp_path):
+    from lumixremote import probe
+
+    camera = ProbeCamera()
+    monkeypatch.setattr(probe, "Camera", lambda ip, **kw: camera)
+
+    def sleep(_):
+        if "rec_start" in camera.calls:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(probe.time, "sleep", sleep)
+    with pytest.raises(KeyboardInterrupt):
+        probe.run_probe("192.0.2.10", "x", 0, 1, True, True, tmp_path)
+    assert camera.calls[-3:] == ["rec_start", "rec_stop", "stop_stream"]
+
+
+def test_the_probe_leaves_the_camera_time_between_two_stream_starts(monkeypatch, tmp_path):
+    from lumixremote import probe
+
+    clock = {"now": 1000.0}
+    camera = ProbeCamera()
+    starts = []
+    camera.start_stream = lambda port: starts.append(clock["now"])
+    monkeypatch.setattr(probe.time, "monotonic", lambda: clock["now"])
+    monkeypatch.setattr(probe.time, "sleep", lambda s: clock.__setitem__("now", clock["now"] + s))
+    stream = LiveStream(port=0)
+    stream.stats.started_at = 0.0       # stalled from the first moment
+    probe._stream_and_report(camera, stream, 0, 20, True, tmp_path)
+    assert len(starts) == 3
+    assert all(b - a >= 8 for a, b in zip(starts, starts[1:]))
+
+
 # ------------------------------------------------------------ appprobe ---
 
 from lumixremote import appprobe  # noqa: E402
