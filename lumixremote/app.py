@@ -377,6 +377,7 @@ class Controller:
         self._streaming = False
         self._recmode_tried = False
         self._recmode_error = ""
+        self._recmode_at: float | None = None   # when it was last sent
         self._kick_suppressed = False
         self._registered_at = 0.0
         self._churn = 0
@@ -807,6 +808,7 @@ class Controller:
 
         if mode == "rec":
             self._recmode_tried = False
+            self._recmode_at = None
             self._recmode_error = ""
             self._read_settings(state.recording)
             self._set(status="online", error="")
@@ -822,14 +824,18 @@ class Controller:
                             "records")
             return
 
-        if not self._recmode_tried:
+        now = time.monotonic()
+        if not self._recmode_tried and (
+                self._recmode_at is None or now - self._recmode_at >= self.SETTLE_RETRY):
             # Try once, then leave it: on the DC-GH6 with firmware 3.01,
             # recmode from playback is refused with err_critical, and retries
             # only drive it into err_busy.
             self._recmode_tried = True
+            self._recmode_at = now
             try:
                 if not self._change_mode(self.camera.set_rec_mode, start_seq):
                     self._recmode_tried = False
+                    self._recmode_at = None
                     return
                 # The change takes effect at once. Check right away instead
                 # of wasting a whole poll interval.
@@ -838,7 +844,11 @@ class Controller:
                 log.info("recmode_sent", extra={"cammode": mode})
             except LumixError as exc:
                 self._recmode_error = exc.reply
-                log.info("recmode_refused", extra={"error": str(exc)})
+                # Without an answer from the camera it was no refusal. It may
+                # have arrived all the same, so the next poll looks first.
+                self._recmode_tried = not isinstance(exc, (NotReachable, BadReply))
+                log.info("recmode_refused" if self._recmode_tried else "recmode_unanswered",
+                         extra={"error": str(exc)})
 
         reason = f"Camera is in '{mode}' instead of record mode"
         if self._recmode_error == "err_busy":
@@ -928,6 +938,7 @@ class Controller:
                 log.info("slot_not_restored", extra={"error": str(exc)})
         self._media = False
         self._recmode_tried = False
+        self._recmode_at = None
         self._recmode_error = ""
         self._last_poll = 0.0
         log.info("media_closed")

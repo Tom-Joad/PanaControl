@@ -1738,6 +1738,31 @@ def test_a_recording_started_on_the_camera_closes_the_cards(viewer):
     assert "playmode" not in camera.calls
 
 
+@pytest.mark.parametrize("lost, attempts", [(True, 2), (False, 1)])
+def test_recmode_is_sent_again_only_when_it_got_no_answer(viewer, lost, attempts):
+    from lumixremote.camera import NotReachable
+
+    controller, camera, clock = viewer
+    camera.mode = "play"
+
+    def set_rec_mode():
+        camera.calls.append("recmode")
+        raise NotReachable("timed out") if lost else LumixError("no", reply="err_critical")
+
+    camera.set_rec_mode = set_rec_mode
+    controller._read_state()
+    clock["now"] += 5
+    controller._read_state()                # too soon for a second one
+    assert camera.calls == ["recmode"]
+    clock["now"] += 5
+    controller._read_state()
+    assert camera.calls == ["recmode"] * attempts
+    camera.mode, camera.rec = "play", "on"  # never into a recording
+    clock["now"] += 10
+    controller._read_state()
+    assert camera.calls == ["recmode"] * attempts
+
+
 def test_the_cards_wait_for_a_start_that_is_under_way(viewer):
     controller, camera, _ = viewer
     started, answer = threading.Event(), threading.Event()
