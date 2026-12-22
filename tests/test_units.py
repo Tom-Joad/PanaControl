@@ -1088,6 +1088,30 @@ def test_one_unreadable_reply_does_not_cost_the_session(running_controller):
     assert controller.snapshot()["status"] == "online"
 
 
+def test_the_wait_grows_while_the_registration_is_refused():
+    controller = appmod.Controller(appmod.Config(camera_ip="192.0.2.10"))
+    controller.camera = ScriptCamera()
+    waits = []
+    for _ in range(6):
+        controller._fail(LumixError("refused"))
+        waits.append(controller._backoff())
+    assert waits == [5, 10, 20, 40, 60, 60]
+    # A refused registration is no dispute over the session.
+    assert "second instance" not in controller.snapshot()["error"]
+
+
+def test_a_dispute_over_the_session_keeps_its_wait_through_a_refusal():
+    controller = appmod.Controller(appmod.Config(camera_ip="192.0.2.10"))
+    controller.camera = ScriptCamera()
+    for _ in range(2):
+        controller.camera.session_id = "0123456789abcdef"
+        controller._registered_at = time.monotonic()
+        controller._fail(LumixError("lost"))
+    assert controller._backoff() == 20
+    controller._fail(LumixError("refused"))
+    assert controller._backoff() == 20
+
+
 def test_one_busy_reply_does_not_cost_the_session(running_controller):
     ok = CameraState(raw={"cammode": "rec"})
     controller = running_controller([ok] * 5 + [LumixError("busy", reply="err_busy")])

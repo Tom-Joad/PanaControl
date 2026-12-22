@@ -381,6 +381,7 @@ class Controller:
         self._kick_suppressed = False
         self._registered_at = 0.0
         self._churn = 0
+        self._refused = 0       # registrations refused in a row
         self._unreachable_since: float | None = None
         # When the camera last answered a state poll; None until the first.
         self._last_seen: float | None = None
@@ -583,8 +584,10 @@ class Controller:
         self._stop.wait(self.TICK)
 
     def _backoff(self) -> float:
-        """Wait before the next attempt; grows with repeated losses."""
-        return min(self.RETRY_DELAY * (2 ** self._churn), self.RETRY_MAX)
+        """Wait before the next attempt; grows with repeated losses and with
+        every further registration the camera refuses."""
+        steps = self._churn + max(self._refused - 1, 0)
+        return min(self.RETRY_DELAY * (2 ** min(steps, 10)), self.RETRY_MAX)
 
     def _establish(self) -> None:
         """Register only. Whether frames may flow is decided by _maintain."""
@@ -600,6 +603,7 @@ class Controller:
         self._streaming = False
         self._registered_at = time.monotonic()
         self._connected_at = self._registered_at
+        self._refused = 0
         self._rec_mode_since = None
         self._rec_off_since = None
         self._rec_dropped = False
@@ -1097,7 +1101,10 @@ class Controller:
         message says plainly what is happening.
         """
         held = time.monotonic() - self._registered_at if self._registered_at else 0.0
-        if self._registered_at and held < self.CHURN_WINDOW:
+        if self.camera.session_id is None:
+            # Nothing was held: the registration itself was refused.
+            self._refused += 1
+        elif self._registered_at and held < self.CHURN_WINDOW:
             self._churn += 1
         else:
             self._churn = 0
