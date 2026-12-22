@@ -160,6 +160,7 @@ The state is also at `http://<address>:8080/api/status`.
 | Symptom | Cause |
 |---|---|
 | The container stops right after the start, log says `ERROR: LUMIX_CAMERA_IP is required` | The camera's address is not set |
+| The container stops right after the start, log says `ERROR:` and names another setting | That setting has a value the app can't use, for example a port that is not a number |
 | The container doesn't start after the update to 2.0.0 | `--read-only` or `--cap-drop ALL` still in Extra Parameters, see below |
 | The interface says "Connecting" and stays there | Camera not in its waiting state, see `docs/protocol.md` |
 | "Camera not in record mode" | It is in playback; the app sends `recmode`, which takes a moment |
