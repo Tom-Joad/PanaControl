@@ -889,6 +889,23 @@ def test_an_occupied_stream_port_is_reported(caplog):
     assert not stream.running
 
 
+def test_two_receivers_do_not_share_a_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.bind(("0.0.0.0", 0))
+        port = probe.getsockname()[1]
+    first, second = LiveStream(port=port), LiveStream(port=port)
+    first.start()
+    try:
+        with pytest.raises(OSError):
+            second.start()
+        assert "cannot listen" in second.error
+    finally:
+        first.stop()
+        second.stop()
+    second.start()      # free again at once
+    second.stop()
+
+
 def test_a_dying_receiver_says_so_and_can_start_again():
     import socket
     stream = LiveStream(port=0)

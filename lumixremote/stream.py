@@ -165,7 +165,8 @@ class LiveStream:
             return
         self._release_socket()
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        # No SO_REUSEADDR: for UDP it lets a second instance bind the same
+        # port, and the two then take the frames from each other silently.
         try:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, self.recv_buffer)
         except OSError:
