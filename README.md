@@ -161,7 +161,7 @@ view** there ends the run as `cancelled`.
 
 ```bash
 curl -X POST http://192.0.2.20:8080/api/media/sync
-until curl -s http://192.0.2.20:8080/api/media/sync | grep -q '"status":"\(done\|failed\|cancelled\)"'; do sleep 10; done
+until curl -s http://192.0.2.20:8080/api/media/sync | grep -q '"status":"\(done\|failed\|cancelled\|idle\)"'; do sleep 10; done
 curl -s http://192.0.2.20:8080/api/media/sync
 ```
 
@@ -175,6 +175,10 @@ do {
 if ($run.status -ne "done") { throw "Download $($run.status): $($run.error)" }
 $run.files | Where-Object result -eq "saved" | ForEach-Object name
 ```
+
+The state of a run is kept in memory only: `idle` in place of a result means
+that the app was restarted meanwhile, or that no run was started. Start one
+again then; it continues with what is missing.
 
 Like the rest of the interface this needs no token: whoever reaches the app
 can already do the same there. See [Security](#security).
