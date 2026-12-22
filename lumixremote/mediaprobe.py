@@ -46,6 +46,7 @@ import httpx
 
 from .camera import DESCRIPTOR_PATH, DESCRIPTOR_PORT, Camera, LumixError
 from .events import event_url, local_ip_towards  # noqa: F401
+from .logging_setup import quiet_http
 from .media import (CDS_PATH, DLNA_AGENT, DOWNLOAD_AGENT, SOAP_ACTION,  # noqa: F401
                     BrowseResult, Entry, MediaFile, Resource, _local, browse_envelope,
                     item_from_entry,
@@ -604,6 +605,7 @@ def main(argv: list[str] | None = None) -> int:
         level=logging.DEBUG if args.verbose else logging.WARNING,
         format="%(levelname)-7s %(name)s: %(message)s",
     )
+    quiet_http()
     try:
         return Probe(args.ip, args.name, args.port, args.outdir,
                      args.list_max, args.download_mb, sizes=args.sizes,

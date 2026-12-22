@@ -21,6 +21,7 @@ import time
 import tomllib
 
 from .camera import Camera, LumixError
+from .logging_setup import quiet_http
 from .stream import LiveStream
 
 log = logging.getLogger("probe")
@@ -243,6 +244,7 @@ def main(argv: list[str] | None = None) -> int:
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(levelname)-7s %(name)s: %(message)s",
     )
+    quiet_http()
 
     cfg: dict = {}
     if args.ip is None:

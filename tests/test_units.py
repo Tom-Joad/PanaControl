@@ -235,6 +235,42 @@ def test_log_lines_are_json_with_event_and_fields():
     assert line["ts"][:2] == "20" and "T" in line["ts"]
 
 
+@pytest.mark.parametrize("module", ["app", "probe", "mediaprobe", "appprobe", "timeprobe"])
+def test_the_registration_values_stay_out_of_a_debug_log(monkeypatch, tmp_path, module):
+    import importlib
+    import logging
+
+    names = ("", "httpx", "httpcore")
+    root = logging.getLogger()
+    saved = root.handlers[:], [logging.getLogger(n).level for n in names]
+    root.handlers.clear()
+    for name in names[1:]:
+        logging.getLogger(name).setLevel(logging.NOTSET)
+    try:
+        if module == "app":
+            monkeypatch.setenv("LUMIX_LOG_LEVEL", "DEBUG")
+            monkeypatch.setenv("LUMIX_CONFIG", str(tmp_path / "missing.toml"))
+            monkeypatch.delenv("LUMIX_CAMERA_IP", raising=False)
+            assert appmod.main() == 1
+        else:
+            mod = importlib.import_module(f"lumixremote.{module}")
+
+            def started(*_, **__):
+                raise LumixError("logging is set up")
+
+            for name in ("run_probe", "Probe", "AppProbe", "TimeProbe"):
+                if name in vars(mod):
+                    monkeypatch.setattr(mod, name, started)
+            assert mod.main(["--ip", "192.0.2.10", "-v"]) == 1
+        assert root.level == logging.DEBUG
+        for name in names[1:]:
+            assert not logging.getLogger(name).isEnabledFor(logging.INFO)
+    finally:
+        root.handlers[:] = saved[0]
+        for name, level in zip(names, saved[1]):
+            logging.getLogger(name).setLevel(level)
+
+
 def test_an_exception_adds_only_its_last_line():
     import sys
     try:

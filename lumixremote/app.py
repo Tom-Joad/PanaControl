@@ -1740,11 +1740,6 @@ def main() -> int:
     asked = os.environ.get("LUMIX_LOG_LEVEL", "").strip().upper()
     level = asked if asked in logging.getLevelNamesMapping() else "INFO"
     logging_setup.configure(level)
-    # httpx logs every single request at INFO. During the registration those
-    # are dozens of identical lines that bury the camera's actual reply. Only
-    # wanted at DEBUG.
-    if level != "DEBUG":
-        logging.getLogger("httpx").setLevel(logging.WARNING)
     try:
         cfg = Config.load()
     except SystemExit as exc:

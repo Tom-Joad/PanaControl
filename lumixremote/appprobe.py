@@ -36,6 +36,7 @@ import xml.etree.ElementTree as ET
 from collections import Counter
 
 from .camera import LumixError
+from .logging_setup import quiet_http
 from .mediaprobe import Probe, datagram_layout
 
 log = logging.getLogger("appprobe")
@@ -495,6 +496,7 @@ def main(argv: list[str] | None = None) -> int:
         level=logging.DEBUG if args.verbose else logging.WARNING,
         format="%(levelname)-7s %(name)s: %(message)s",
     )
+    quiet_http()
     try:
         probe = AppProbe(args.ip, args.name, args.port, args.outdir, 50, 1)
         return probe.run_manual(args.wait) if args.manual_only else probe.run_all(args.wait)
