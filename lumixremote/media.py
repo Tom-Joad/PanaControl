@@ -456,6 +456,10 @@ class NoSpace(LumixError):
     """The download folder is too full for this file; others may still fit."""
 
 
+class FileRefused(LumixError):
+    """The camera refused this one file; others may still be served."""
+
+
 class Cancelled(Exception):
     """The running download was cancelled or the media view was closed."""
 
@@ -654,8 +658,8 @@ class MediaManager:
             # Decided before asking whether the camera is ready: a download
             # that gave up on a silent camera has to end the run too.
             failed = [i for i in self._items.values() if i.state == "failed"]
-            # A failure that is not about space empties the queue; what was
-            # left then counts as not saved either.
+            # A failure that is not about a single file empties the queue;
+            # what was left then counts as not saved either.
             if failed or any(i.state != "done" and i.id not in run.earlier
                              for i in self._items.values()):
                 large = [i for i in self._items.values() if i.too_large and i.state != "done"]
@@ -1063,7 +1067,7 @@ class MediaManager:
             with self._cond:
                 item.state, item.error = "failed", str(exc)
                 self._changed_locked(item)
-                if not isinstance(exc, NoSpace):
+                if not isinstance(exc, (NoSpace, FileRefused)):
                     # What comes next would fail the same way.
                     self._cancel_locked()
             log.warning("media_download_failed", extra={"file": item.name, "error": str(exc)})
@@ -1181,10 +1185,10 @@ class MediaManager:
                 offset = 0      # the camera ignored Range: start over
             elif offset and (r.status_code != 206 or not r.headers.get(
                     "Content-Range", "").startswith(f"bytes {offset}-")):
-                raise LumixError(f"{file.name}: the camera answered a resumed "
-                                 f"download with HTTP {r.status_code}")
+                raise FileRefused(f"{file.name}: the camera answered a resumed "
+                                  f"download with HTTP {r.status_code}")
             elif not offset and r.status_code != 200:
-                raise LumixError(f"{file.name}: HTTP {r.status_code}")
+                raise FileRefused(f"{file.name}: HTTP {r.status_code}")
             with part.open("ab" if offset else "wb") as out:
                 for chunk in r.iter_bytes(self.CHUNK):
                     out.write(chunk)

@@ -2439,6 +2439,39 @@ def test_a_run_gives_up_when_the_camera_never_reaches_playback(card, monkeypatch
     assert session.calls == ["enter", "leave"]
 
 
+class TwoFiles(FakeCard):
+    """The same clip twice, as P1000001.MOV and P1000002.MOV."""
+
+    refused = "DO0110001"
+
+    def __call__(self, request):
+        if request.url.path == "/Server0/CDS_control":
+            one = re.search(r"&lt;item.*&lt;/item&gt;", _listing()).group(0)
+            two = one.replace("0110001", "0110002").replace("P1000001", "P1000002")
+            return httpx.Response(200, text=_listing().replace(one, one + two)
+                                  .replace("<TotalMatches>1", "<TotalMatches>2")
+                                  .replace("<NumberReturned>1", "<NumberReturned>2"))
+        if self.refused and self.refused in request.url.path:
+            return httpx.Response(404)
+        return super().__call__(request)
+
+
+class TwoFileSession(SyncSession):
+    def content_count(self):
+        return 2
+
+
+def test_a_file_the_camera_refuses_does_not_stop_the_others(card, tmp_path):
+    session = TwoFileSession()
+    manager = card(TwoFiles(), session)
+    manager.start_sync(session.enter, session.leave)
+    _wait(lambda: manager.sync_state()["status"] == "failed")
+    state = manager.sync_state()
+    assert [f["result"] for f in state["files"]] == ["failed", "saved"]
+    assert state["error"] == "P1000001.MOV: HTTP 404"
+    assert (tmp_path / "P1000002.MOV").read_bytes() == CLIP
+
+
 def test_the_state_of_a_run_is_readable_before_the_first_one(card):
     state = card(FakeCard()).sync_state()
     assert (state["status"], state["files"], state["error"]) == ("idle", [], "")
