@@ -352,6 +352,11 @@ class Controller:
     # names the angles it offers, which it doesn't for shutter speeds.
     BAR_SETTINGS = ("iso", "shtrspeed_angle", "whitebalance", "exposure")
 
+    # Gap between two attempts to read the menu or the lens again, and how
+    # often per registration the menu is asked for, which is large.
+    READ_AGAIN = 60.0
+    MENU_TRIES = 5
+
     # The media view needs playback. Gap between two playmode attempts.
     PLAYMODE_RETRY = 8.0
 
@@ -425,6 +430,10 @@ class Controller:
         # The card slot that was active when the media view was opened.
         self._media_slot = ""
         self._lens_anchor = b""
+        # When the lens and the menu were last asked for, see _catch_up.
+        self._lens_read_at: float | None = None
+        self._menu_read_at: float | None = None
+        self._menu_tries = 0
         # The last end of a recording that was not asked for here, for the
         # interface: {"code", "text", "at"}; None after the next start.
         self._rec_end: dict | None = None
@@ -699,6 +708,11 @@ class Controller:
                 self._lens_anchor = lens_anchor(self.camera.get_info("lens")) or b""
             except LumixError as exc:
                 log.info("lens_unreadable", extra={"error": str(exc)})
+        self._read_menu()
+        self._menu_tries = 0
+
+    def _read_menu(self) -> None:
+        self._menu_read_at = time.monotonic()
         if not self._setting_values.get("iso"):
             # allmenu is about 380 KB and doesn't change, so a reconnect
             # doesn't pull it over the WLAN again every time.
@@ -711,6 +725,25 @@ class Controller:
                 log.info("iso_values", extra={"count": len(self._setting_values.get("iso", []))})
             except LumixError as exc:
                 log.info("menu_unreadable", extra={"error": str(exc)})
+
+    def _catch_up(self) -> None:
+        """Read again what failed or changed since the registration. Only
+        while nothing records: allmenu keeps the camera busy for a while."""
+        now = time.monotonic()
+        if (self._menu_read_at is not None and not self._setting_values.get("iso")
+                and self._menu_tries < self.MENU_TRIES
+                and now - self._menu_read_at >= self.READ_AGAIN):
+            self._menu_tries += 1
+            self._read_menu()
+        # The lens limits are not in the header any more: another lens.
+        header = self.stream.latest_header
+        if (header and not aperture_from_header(header, self._lens_anchor)
+                and (self._lens_read_at is None or now - self._lens_read_at >= self.READ_AGAIN)):
+            self._lens_read_at = now
+            try:
+                self._lens_anchor = lens_anchor(self.camera.get_info("lens")) or b""
+            except LumixError as exc:
+                log.info("lens_unreadable", extra={"error": str(exc)})
 
     def _maintain(self) -> None:
         now = time.monotonic()
@@ -815,6 +848,8 @@ class Controller:
             self._recmode_at = None
             self._recmode_error = ""
             self._read_settings(state.recording)
+            if not state.recording:
+                self._catch_up()
             self._set(status="online", error="")
             return
 

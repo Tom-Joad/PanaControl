@@ -2111,6 +2111,43 @@ def test_the_focus_reply_gives_position_and_an_estimated_distance():
     assert appmod.focus_from_reply("ok,300,1024,32000/300,16000/300,8000/400")["position"] == 300
 
 
+def test_a_menu_that_failed_once_is_read_again_but_not_while_recording(viewer):
+    controller, camera, clock = viewer
+    menu = '<m><item cmd_mode="setsetting" cmd_type="iso" cmd_value="200"/></m>'
+    replies = ["<r><result>err_busy</result></r>", menu]
+    asked = []
+
+    def get_info(name):
+        asked.append(name)
+        return replies.pop(0) if name == "allmenu" else LENS
+
+    camera.get_info = get_info
+    controller._read_capabilities()
+    assert asked == ["lens", "allmenu"]
+    clock["now"] += 61
+    camera.rec = "on"
+    controller._read_state()
+    assert asked == ["lens", "allmenu"]
+    camera.rec = "off"
+    controller._read_state()
+    assert asked == ["lens", "allmenu", "allmenu"]
+    assert controller.snapshot_settings()["iso"]["values"] == ["200"]
+
+
+def test_the_aperture_returns_after_a_change_of_lens(viewer):
+    controller, camera, clock = viewer
+    camera.info = ScriptCamera.Info()
+    other = "ok,2048/256,512/256,3755/256,768/256,0,0,other"
+    camera.get_info = lambda name: LENS
+    controller._read_capabilities()
+    header = b"\x00" * 40 + appmod.lens_anchor(other) + bytes.fromhex("05000100")
+    controller.stream.publish(b"frame", header)
+    assert controller.snapshot()["aperture"] == ""
+    camera.get_info = lambda name: other
+    controller._read_state()
+    assert controller.snapshot()["aperture"] == "f/5.6"
+
+
 def test_focus_and_touch_need_the_live_view(viewer):
     controller, camera, _ = viewer
     camera.touch_focus = lambda x, y: camera.calls.append(f"touch {x}/{y}")
