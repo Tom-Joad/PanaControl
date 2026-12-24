@@ -14,7 +14,7 @@ PUID=$(id -u); PGID=$(id -g)
 [[ $PUID != 0 ]] || { PUID=1000; PGID=1000; }
 HARDENING=(--security-opt no-new-privileges)
 
-cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; }
+cleanup() { docker rm -fv "$NAME" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
 fail() { echo "FAIL: $*" >&2; docker logs "$NAME" >&2 2>&1 || true; exit 1; }
@@ -71,7 +71,7 @@ refused() { # message, docker run args...
     docker run -d --name "$NAME" "${HARDENING[@]}" "$@" "$IMAGE" >/dev/null
     wait_for_exit || fail "kept running ($message)"
     in_log "ERROR: $message" || fail "no ERROR line: $message"
-    docker rm -f "$NAME" >/dev/null
+    docker rm -fv "$NAME" >/dev/null
 }
 
 echo "== without LUMIX_CAMERA_IP the container stops"
@@ -98,7 +98,7 @@ in_log "\"camera\":\"$CAMERA\"" || fail "the address from config.toml is not use
 in_log '"event":"config_overridden_by_environment".*LUMIX_WEB_PORT' \
     || fail "the log does not say that LUMIX_WEB_PORT replaces the port of the file"
 docker stop -t 30 "$NAME" >/dev/null
-docker rm -f "$NAME" >/dev/null
+docker rm -fv "$NAME" >/dev/null
 rm -f "$CONFIG"
 
 echo "== start"
@@ -198,7 +198,7 @@ CODE=$(docker inspect -f '{{.State.ExitCode}}' "$NAME")
 in_log '"event":"shutting_down"' || fail "the app did not shut down in order"
 
 echo "== a mapped download folder is usable"
-docker rm -f "$NAME" >/dev/null
+docker rm -fv "$NAME" >/dev/null
 DOWNLOADS=$(mktemp -d)
 # As Docker creates a missing host folder: owned by root.
 docker run --rm -v "$DOWNLOADS":/d --entrypoint chown "$IMAGE" 0:0 /d
