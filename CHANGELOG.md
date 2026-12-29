@@ -5,6 +5,16 @@ All notable changes to this project are listed here. Versions follow
 upgrading (a renamed or removed setting, a changed network or volume setup)
 only comes with a new major version.
 
+## [3.10.1] - 2026-12-29
+
+### Changed
+- Updated dependencies:
+  - fastapi from 0.168.0 to 0.168.3
+  - uvicorn from 0.56.0 to 0.58.0
+  - opentelemetry-api from 1.46.1 to 1.46.2
+  - starlette from 1.10.0 to 1.11.2
+  - linuxserver/baseimage-alpine from `3f24289` to `183f330`
+
 ## [3.10.0] - 2026-12-22
 
 ### Security
@@ -602,6 +612,7 @@ guide, `docs/unraid.md`).
 Unversioned development: protocol layer, live view, autofocus, recording,
 ISO, the container and the Unraid template.
 
+[3.10.1]: https://github.com/Tom-Joad/PanaControl/compare/v3.10.0...v3.10.1
 [3.10.0]: https://github.com/Tom-Joad/PanaControl/compare/v3.9.6...v3.10.0
 [3.9.6]: https://github.com/Tom-Joad/PanaControl/compare/v3.9.5...v3.9.6
 [3.9.5]: https://github.com/Tom-Joad/PanaControl/compare/v3.9.4...v3.9.5
