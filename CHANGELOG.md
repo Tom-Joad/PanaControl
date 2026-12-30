@@ -5,6 +5,12 @@ All notable changes to this project are listed here. Versions follow
 upgrading (a renamed or removed setting, a changed network or volume setup)
 only comes with a new major version.
 
+## [3.10.2] - 2026-12-30
+
+### Changed
+- Updated distribution packages, picked up by rebuilding the image:
+  - `musl` 1.2.6-r9
+
 ## [3.10.1] - 2026-12-29
 
 ### Changed
@@ -612,6 +618,7 @@ guide, `docs/unraid.md`).
 Unversioned development: protocol layer, live view, autofocus, recording,
 ISO, the container and the Unraid template.
 
+[3.10.2]: https://github.com/Tom-Joad/PanaControl/compare/v3.10.1...v3.10.2
 [3.10.1]: https://github.com/Tom-Joad/PanaControl/compare/v3.10.0...v3.10.1
 [3.10.0]: https://github.com/Tom-Joad/PanaControl/compare/v3.9.6...v3.10.0
 [3.9.6]: https://github.com/Tom-Joad/PanaControl/compare/v3.9.5...v3.9.6
